@@ -109,10 +109,20 @@ fn check(
     }
 
     let project = case.path("rust");
-    let mut run = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+    let target = project.join("target");
+    let build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(&project)
-        .args(["run", "--quiet", "--frozen", "--release", "--target-dir"])
-        .arg(project.join("target"))
+        .args(["build", "--quiet", "--frozen", "--release", "--target-dir"])
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "example {path} could not build the exported project:\n{}",
+        stderr(&build)
+    );
+    let mut run = Command::new(target.join("release/cdt_program"))
+        .current_dir(project)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -129,6 +139,10 @@ fn check(
         "example {path} failed:\n{}",
         stderr(&output)
     );
-    assert_eq!(output.stdout, stdout.as_bytes(), "stdout of {path}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        stdout,
+        "stdout of {path}"
+    );
     assert_eq!(stderr(&output), expected_stderr, "stderr of {path}");
 }
