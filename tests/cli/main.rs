@@ -173,3 +173,33 @@ fn diagnoses_wrong_macro_scope_or_argument_type() {
         assert!(stderr(&output).contains(expected), "{}", stderr(&output));
     }
 }
+
+#[test]
+fn checks_numeric_types_and_constant_requirements_before_rust_emission() {
+    for (source, expected) in [
+        ("var n: i8 = 128\n", "out of range for i8"),
+        ("println(1 + 2.0)\n", "expected int, found float"),
+        ("println(4 as i8)\n", "can lose information"),
+        (
+            "var n: int = 4\nconstexpr value: int = n\n",
+            "cannot be evaluated statically",
+        ),
+        ("println(2 ** -1)\n", "power exponent"),
+        ("var n: u8 = 1\nprintln(n >> 8)\n", "shift distance"),
+        ("continue\n", "outside a loop"),
+        (
+            "for x: float in 1..3:\n\tprintln(x)\n",
+            "range bindings require an integer type",
+        ),
+    ] {
+        let case = Case::new(source);
+        let output = case.cdt(&["--script", "-R", "-o", "rust", "program.cdt"]);
+        assert_eq!(output.status.code(), Some(1), "{source}");
+        assert!(
+            stderr(&output).contains(expected),
+            "{source}: {}",
+            stderr(&output)
+        );
+        assert!(!case.path("rust").exists());
+    }
+}

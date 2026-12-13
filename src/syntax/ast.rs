@@ -1,55 +1,7 @@
-use crate::diagnostics::Position;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Type {
-    Int,
-    Bool,
-    Str,
-    Void,
-}
-
-impl std::fmt::Display for Type {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str(match self {
-            Self::Int => "int",
-            Self::Bool => "bool",
-            Self::Str => "str",
-            Self::Void => "void",
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Operator {
-    Add,
-    Subtract,
-    Multiply,
-    Divide,
-    Remainder,
-    Equal,
-    NotEqual,
-    Less,
-    LessEqual,
-    Greater,
-    GreaterEqual,
-    And,
-    Or,
-    Not,
-}
-
-impl Operator {
-    pub fn is_comparison(self) -> bool {
-        matches!(
-            self,
-            Self::Equal
-                | Self::NotEqual
-                | Self::Less
-                | Self::LessEqual
-                | Self::Greater
-                | Self::GreaterEqual
-        )
-    }
-}
+use crate::{
+    diagnostics::Position,
+    ir::{Number, Operator, Type},
+};
 
 #[derive(Debug)]
 pub struct Program {
@@ -80,6 +32,7 @@ pub enum StatementKind {
         name: String,
         declared: Type,
         mutable: bool,
+        static_value: bool,
         value: Expression,
     },
     Assign {
@@ -90,6 +43,7 @@ pub enum StatementKind {
         value: Expression,
         newline: bool,
     },
+    Discard(Expression),
     If {
         arms: Vec<(Expression, Vec<Statement>)>,
         alternative: Vec<Statement>,
@@ -98,7 +52,16 @@ pub enum StatementKind {
         condition: Expression,
         body: Vec<Statement>,
     },
+    For {
+        name: String,
+        declared: Type,
+        start: Expression,
+        end: Expression,
+        body: Vec<Statement>,
+    },
     Return(Option<Expression>),
+    Break,
+    Continue,
 }
 
 #[derive(Clone, Debug)]
@@ -110,15 +73,22 @@ pub struct Expression {
 #[derive(Clone, Debug)]
 pub enum ExpressionKind {
     Integer(u64),
+    Float(String),
     Boolean(bool),
     Text(String),
     Name(String),
     Unary(Operator, Box<Expression>),
     Binary(Box<Expression>, Operator, Box<Expression>),
     Call(String, Box<Expression>),
-    Expansion {
-        temporary: String,
-        argument: Box<Expression>,
-        body: Box<Expression>,
+    Select {
+        condition: Box<Expression>,
+        yes: Box<Expression>,
+        no: Box<Expression>,
     },
+    Convert {
+        value: Box<Expression>,
+        target: Number,
+        checked: bool,
+    },
+    Propagate(Box<Expression>),
 }

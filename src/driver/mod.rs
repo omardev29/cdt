@@ -48,7 +48,7 @@ pub fn compile(options: &Options) -> Result<(), String> {
         .map_err(|e| format!("cannot create build directory: {e}"))?;
     project::write(workspace.path(), &rust, options.optimization)
         .map_err(|e| format!("cannot write temporary Rust project: {e}"))?;
-    project::run_cargo(workspace.path(), options)?;
+    project::run_cargo(workspace.path(), options, &rust.source_map)?;
 
     if options.mode == Mode::Build {
         let output = options

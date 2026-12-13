@@ -1,23 +1,15 @@
 mod constants;
+mod expression;
 
 use std::collections::HashMap;
 
 use crate::{
     diagnostics::{Diagnostic, Position},
-    syntax::ast::{
-        Expression, ExpressionKind, Macro, Operator, Program, Statement, StatementKind, Type,
-    },
+    ir::{self, Expression, ExpressionKind, Literal, Type},
+    syntax::ast,
 };
 
-pub struct CheckedProgram(Program);
-
-impl CheckedProgram {
-    pub fn ast(&self) -> &Program {
-        &self.0
-    }
-}
-
-pub fn check(mut program: Program) -> Result<CheckedProgram, Diagnostic> {
+pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
     let mut checker = Checker {
         result: program.result,
         scopes: vec![HashMap::new()],
@@ -27,20 +19,25 @@ pub fn check(mut program: Program) -> Result<CheckedProgram, Diagnostic> {
             .map(|definition| (definition.name.as_str(), definition))
             .collect(),
         next_symbol: 0,
+        loops: 0,
     };
-    checker.statements(&mut program.globals, true)?;
-    let returns = if program.script {
-        checker.statements(&mut program.body, true)?
+    let (globals, _) = checker.statements(&program.globals, true)?;
+    let (body, returns) = if program.script {
+        checker.statements(&program.body, true)?
     } else {
-        checker.block(&mut program.body, true)?
+        checker.block(&program.body, true)?
     };
-    if program.result == Type::Int && !returns {
+    if program.result == Type::INT && !returns {
         return Err(Diagnostic::new(
             program.position,
             "main can finish without returning an int",
         ));
     }
-    Ok(CheckedProgram(program))
+    Ok(ir::Program {
+        result: program.result,
+        globals,
+        body,
+    })
 }
 
 #[derive(Clone)]
@@ -49,29 +46,44 @@ struct Binding {
     mutable: bool,
     symbol: String,
     line: usize,
+    constant: Option<Literal>,
 }
 
 struct Checker<'a> {
     result: Type,
     scopes: Vec<HashMap<String, Binding>>,
-    macros: HashMap<&'a str, &'a Macro>,
+    macros: HashMap<&'a str, &'a ast::Macro>,
     next_symbol: usize,
+    loops: usize,
 }
 
 impl Checker<'_> {
-    fn block(&mut self, body: &mut [Statement], guaranteed: bool) -> Result<bool, Diagnostic> {
+    fn block(
+        &mut self,
+        body: &[ast::Statement],
+        guaranteed: bool,
+    ) -> Result<(Vec<ir::Statement>, bool), Diagnostic> {
         self.scopes.push(HashMap::new());
         let result = self.statements(body, guaranteed);
         self.scopes.pop();
         result
     }
 
-    fn statements(&mut self, body: &mut [Statement], guaranteed: bool) -> Result<bool, Diagnostic> {
+    fn statements(
+        &mut self,
+        body: &[ast::Statement],
+        guaranteed: bool,
+    ) -> Result<(Vec<ir::Statement>, bool), Diagnostic> {
         let mut returns = false;
+        let mut lowered = Vec::with_capacity(body.len());
+        let mut next_is_guaranteed = guaranteed;
         for statement in body {
-            returns |= self.statement(statement, guaranteed && !returns)?;
+            let (ir, exits) = self.statement(statement, next_is_guaranteed)?;
+            next_is_guaranteed &= !can_interrupt_progress(statement);
+            lowered.push(ir);
+            returns |= exits;
         }
-        Ok(returns)
+        Ok((lowered, returns))
     }
 
     fn symbol(&mut self, name: &str) -> String {
@@ -80,58 +92,88 @@ impl Checker<'_> {
         symbol
     }
 
+    fn lookup(&self, name: &str) -> Option<&Binding> {
+        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
     fn binding(&self, name: &str, position: Position) -> Result<Binding, Diagnostic> {
-        self.scopes
-            .iter()
-            .rev()
-            .find_map(|scope| scope.get(name))
+        self.lookup(name)
             .cloned()
             .ok_or_else(|| Diagnostic::new(position, format!("unknown binding '{name}'")))
     }
 
+    fn bind(&mut self, name: &str, binding: Binding, position: Position) -> Result<(), Diagnostic> {
+        if self.scopes.len() == 1 && self.macros.contains_key(name) {
+            return Err(Diagnostic::new(
+                position,
+                format!("binding '{name}' conflicts with a macro"),
+            ));
+        }
+        let scope = self.scopes.last_mut().unwrap();
+        if scope.contains_key(name) {
+            return Err(Diagnostic::new(
+                position,
+                format!("duplicate binding '{name}'"),
+            ));
+        }
+        scope.insert(name.to_owned(), binding);
+        Ok(())
+    }
+
     fn statement(
         &mut self,
-        statement: &mut Statement,
+        statement: &ast::Statement,
         guaranteed: bool,
-    ) -> Result<bool, Diagnostic> {
+    ) -> Result<(ir::Statement, bool), Diagnostic> {
+        use ast::StatementKind as Source;
+        use ir::StatementKind as Lowered;
         let position = statement.position;
-        match &mut statement.kind {
-            StatementKind::Bind {
+        let mut returns = false;
+        let kind = match &statement.kind {
+            Source::Bind {
                 name,
                 declared,
                 mutable,
+                static_value,
                 value,
             } => {
                 if *declared == Type::Void {
                     return Err(Diagnostic::new(position, "bindings cannot have type void"));
                 }
-                self.expect(value, *declared, guaranteed)?;
-                if self.scopes.len() == 1 && self.macros.contains_key(name.as_str()) {
-                    return Err(Diagnostic::new(
-                        position,
-                        format!("binding '{name}' conflicts with a macro"),
-                    ));
+                let mut value = self.expect(value, *declared, guaranteed)?;
+                let constant = if *mutable {
+                    None
+                } else {
+                    constants::evaluate(&value)
+                };
+                if *static_value {
+                    let literal = constant.clone().ok_or_else(|| {
+                        Diagnostic::new(
+                            value.position,
+                            "constexpr initializer cannot be evaluated statically",
+                        )
+                    })?;
+                    value = Expression::literal(value.position, value.ty, literal);
                 }
                 let symbol = self.symbol(name);
-                let scope = self.scopes.last_mut().unwrap();
-                if scope.contains_key(name) {
-                    return Err(Diagnostic::new(
-                        position,
-                        format!("duplicate binding '{name}'"),
-                    ));
-                }
-                scope.insert(
-                    name.clone(),
+                self.bind(
+                    name,
                     Binding {
                         declared: *declared,
                         mutable: *mutable,
                         symbol: symbol.clone(),
                         line: position.line,
+                        constant,
                     },
-                );
-                *name = symbol;
+                    position,
+                )?;
+                Lowered::Bind {
+                    symbol,
+                    mutable: *mutable,
+                    value,
+                }
             }
-            StatementKind::Assign { name, value } => {
+            Source::Assign { name, value } => {
                 let binding = self.binding(name, position)?;
                 if !binding.mutable {
                     return Err(Diagnostic::new(
@@ -139,53 +181,119 @@ impl Checker<'_> {
                         format!("cannot assign to const binding '{name}'"),
                     ));
                 }
-                self.expect(value, binding.declared, guaranteed)?;
-                *name = binding.symbol;
+                Lowered::Assign {
+                    symbol: binding.symbol,
+                    value: self.expect(value, binding.declared, guaranteed)?,
+                }
             }
-            StatementKind::Output { value, newline } => {
+            Source::Output { value, newline } => {
                 let name = if *newline { "println" } else { "print" };
-                if self.scopes.iter().any(|scope| scope.contains_key(name)) {
+                if self.lookup(name).is_some() {
                     return Err(Diagnostic::new(
                         position,
                         format!("binding '{name}' is not callable"),
                     ));
                 }
-                self.expression(value, guaranteed)?;
+                let value = self.expression(value, None, guaranteed)?;
+                if matches!(value.ty, Type::Conversion(_)) {
+                    return Err(Diagnostic::new(
+                        position,
+                        "use '?' to print the value of a checked conversion",
+                    ));
+                }
+                Lowered::Output {
+                    value,
+                    newline: *newline,
+                }
             }
-            StatementKind::If { arms, alternative } => {
+            Source::Discard(value) => Lowered::Discard(self.expression(value, None, guaranteed)?),
+            Source::If { arms, alternative } => {
                 let mut all_return = true;
                 let mut next_is_guaranteed = guaranteed;
+                let mut lowered = Vec::with_capacity(arms.len());
                 for (condition, body) in arms {
-                    self.expect(condition, Type::Bool, next_is_guaranteed)?;
-                    let known = constants::boolean(condition);
-                    all_return &= self.block(body, next_is_guaranteed && known == Some(true))?;
+                    let condition = self.expect(condition, Type::Bool, next_is_guaranteed)?;
+                    let known = constants::boolean(&condition);
+                    let (body, body_returns) =
+                        self.block(body, next_is_guaranteed && known == Some(true))?;
+                    all_return &= body_returns;
                     next_is_guaranteed &= known == Some(false);
+                    lowered.push((condition, body));
                 }
-                let alternative_returns = self.block(alternative, next_is_guaranteed)?;
-                return Ok(all_return && alternative_returns);
+                let (alternative, alternative_returns) =
+                    self.block(alternative, next_is_guaranteed)?;
+                returns = all_return && alternative_returns;
+                Lowered::If {
+                    arms: lowered,
+                    alternative,
+                }
             }
-            StatementKind::While { condition, body } => {
-                self.expect(condition, Type::Bool, guaranteed)?;
-                self.block(
+            Source::While { condition, body } => {
+                let condition = self.expect(condition, Type::Bool, guaranteed)?;
+                self.loops += 1;
+                let (body, _) = self.block(
                     body,
-                    guaranteed && constants::boolean(condition) == Some(true),
+                    guaranteed && constants::boolean(&condition) == Some(true),
                 )?;
+                self.loops -= 1;
+                Lowered::While { condition, body }
             }
-            StatementKind::Return(value) => {
+            Source::For {
+                name,
+                declared,
+                start,
+                end,
+                body,
+            } => {
+                if declared.number().is_none_or(|number| number.floating()) {
+                    return Err(Diagnostic::new(
+                        position,
+                        "range bindings require an integer type",
+                    ));
+                }
+                let start = self.expect(start, *declared, guaranteed)?;
+                let end = self.expect(end, *declared, guaranteed)?;
+                let symbol = self.symbol(name);
+                self.scopes.push(HashMap::new());
+                self.bind(
+                    name,
+                    Binding {
+                        declared: *declared,
+                        mutable: false,
+                        symbol: symbol.clone(),
+                        line: position.line,
+                        constant: None,
+                    },
+                    position,
+                )?;
+                self.loops += 1;
+                let (body, _) = self.statements(body, false)?;
+                self.loops -= 1;
+                self.scopes.pop();
+                Lowered::For {
+                    symbol,
+                    start,
+                    end,
+                    body,
+                }
+            }
+            Source::Return(value) => {
+                returns = true;
                 match (self.result, value) {
-                    (Type::Void, None) => {}
-                    (Type::Int, Some(value)) => {
-                        self.expect(value, Type::Int, guaranteed)?;
+                    (Type::Void, None) => Lowered::Return(None),
+                    (Type::INT, Some(value)) => {
+                        let value = self.expect(value, Type::INT, guaranteed)?;
                         if guaranteed
-                            && constants::integer(value).is_some_and(|n| !(0..=255).contains(&n))
+                            && constants::integer(&value).is_some_and(|n| !(0..=255).contains(&n))
                         {
                             return Err(Diagnostic::new(
                                 value.position,
                                 "main exit status must be between 0 and 255",
                             ));
                         }
+                        Lowered::Return(Some(value))
                     }
-                    (Type::Int, None) => {
+                    (Type::INT, None) => {
                         return Err(Diagnostic::new(position, "expected an int return value"));
                     }
                     _ => {
@@ -195,116 +303,43 @@ impl Checker<'_> {
                         ));
                     }
                 }
-                return Ok(true);
             }
-        }
-        Ok(false)
+            Source::Break | Source::Continue => {
+                if self.loops == 0 {
+                    return Err(Diagnostic::new(
+                        position,
+                        "loop control statement outside a loop",
+                    ));
+                }
+                if matches!(statement.kind, Source::Break) {
+                    Lowered::Break
+                } else {
+                    Lowered::Continue
+                }
+            }
+        };
+        Ok((ir::Statement { position, kind }, returns))
     }
 
     fn expect(
         &mut self,
-        value: &mut Expression,
+        value: &ast::Expression,
         expected: Type,
         guaranteed: bool,
-    ) -> Result<(), Diagnostic> {
-        let actual = self.expression(value, guaranteed)?;
-        require_type(value.position, actual, expected)
-    }
-
-    fn expression(&mut self, value: &mut Expression, guaranteed: bool) -> Result<Type, Diagnostic> {
-        let position = value.position;
-        match &mut value.kind {
-            ExpressionKind::Integer(number) if *number > i64::MAX as u64 => Err(Diagnostic::new(
-                position,
-                "integer literal is out of range for int",
-            )),
-            ExpressionKind::Integer(_) => Ok(Type::Int),
-            ExpressionKind::Boolean(_) => Ok(Type::Bool),
-            ExpressionKind::Text(_) => Ok(Type::Str),
-            ExpressionKind::Name(name) => {
-                let binding = self.binding(name, position)?;
-                *name = binding.symbol;
-                Ok(binding.declared)
-            }
-            ExpressionKind::Call(name, argument) => {
-                let declared = self.expression(argument, guaranteed)?;
-                let (temporary, body, result) =
-                    self.expand(name, declared, position, guaranteed)?;
-                value.kind = ExpressionKind::Expansion {
-                    temporary,
-                    argument: argument.clone(),
-                    body: Box::new(body),
-                };
-                Ok(result)
-            }
-            ExpressionKind::Expansion { .. } => {
-                unreachable!("expansion is produced by the checker")
-            }
-            ExpressionKind::Unary(operator, operand) => {
-                let expected = if *operator == Operator::Not {
-                    Type::Bool
-                } else {
-                    Type::Int
-                };
-                if *operator != Operator::Subtract
-                    || !matches!(operand.kind, ExpressionKind::Integer(n) if n == 1_u64 << 63)
-                {
-                    self.expect(operand, expected, guaranteed)?;
-                }
-                Ok(expected)
-            }
-            ExpressionKind::Binary(left, operator, right) => {
-                let left_type = self.expression(left, guaranteed)?;
-                if matches!(operator, Operator::And | Operator::Or) {
-                    require_type(left.position, left_type, Type::Bool)?;
-                    let known = constants::boolean(left);
-                    let skipped = *operator == Operator::Or;
-                    if known == Some(skipped) {
-                        value.kind = ExpressionKind::Boolean(skipped);
-                    } else {
-                        self.expect(right, Type::Bool, guaranteed && known.is_some())?;
-                    }
-                    return Ok(Type::Bool);
-                }
-
-                let right_type = self.expression(right, guaranteed)?;
-                require_type(right.position, right_type, left_type)?;
-                match operator {
-                    Operator::Equal | Operator::NotEqual => Ok(Type::Bool),
-                    Operator::Less
-                    | Operator::LessEqual
-                    | Operator::Greater
-                    | Operator::GreaterEqual => {
-                        require_type(left.position, left_type, Type::Int)?;
-                        Ok(Type::Bool)
-                    }
-                    Operator::Add
-                    | Operator::Subtract
-                    | Operator::Multiply
-                    | Operator::Divide
-                    | Operator::Remainder => {
-                        require_type(left.position, left_type, Type::Int)?;
-                        if guaranteed
-                            && matches!(operator, Operator::Divide | Operator::Remainder)
-                            && constants::integer(right) == Some(0)
-                        {
-                            return Err(Diagnostic::new(right.position, "integer divisor is zero"));
-                        }
-                        Ok(Type::Int)
-                    }
-                    _ => unreachable!("parser only emits binary operators here"),
-                }
-            }
-        }
+    ) -> Result<Expression, Diagnostic> {
+        let lowered = self.expression(value, Some(expected), guaranteed)?;
+        require_type(value.position, lowered.ty, expected)?;
+        Ok(lowered)
     }
 
     fn expand(
         &mut self,
         name: &str,
-        declared: Type,
+        argument: Expression,
         position: Position,
         guaranteed: bool,
-    ) -> Result<(String, Expression, Type), Diagnostic> {
+        context: Option<Type>,
+    ) -> Result<Expression, Diagnostic> {
         let definition = self
             .macros
             .get(name)
@@ -318,10 +353,11 @@ impl Checker<'_> {
             .map(|(name, binding)| (name.clone(), binding.clone()))
             .collect();
         let parameter = Binding {
-            declared,
+            declared: argument.ty,
             mutable: false,
             symbol: temporary.clone(),
             line: definition.body.position.line,
+            constant: None,
         };
         let caller = std::mem::replace(
             &mut self.scopes,
@@ -330,10 +366,9 @@ impl Checker<'_> {
                 HashMap::from([(definition.parameter.clone(), parameter)]),
             ],
         );
-        let mut body = definition.body.clone();
-        let result = self.expression(&mut body, guaranteed);
+        let result = self.expression(&definition.body, context, guaranteed);
         self.scopes = caller;
-        let result = result.map_err(|error| {
+        let body = result.map_err(|error| {
             Diagnostic::new(
                 position,
                 format!(
@@ -342,7 +377,28 @@ impl Checker<'_> {
                 ),
             )
         })?;
-        Ok((temporary, body, result))
+        Ok(Expression::new(
+            position,
+            body.ty,
+            ExpressionKind::Scoped {
+                temporary,
+                argument: Box::new(argument),
+                body: Box::new(body),
+            },
+        ))
+    }
+}
+
+fn can_interrupt_progress(statement: &ast::Statement) -> bool {
+    use ast::StatementKind::*;
+    match &statement.kind {
+        Return(_) | Break | Continue | While { .. } | For { .. } => true,
+        If { arms, alternative } => {
+            arms.iter()
+                .any(|(_, body)| body.iter().any(can_interrupt_progress))
+                || alternative.iter().any(can_interrupt_progress)
+        }
+        _ => false,
     }
 }
 
@@ -355,4 +411,16 @@ fn require_type(position: Position, actual: Type, expected: Type) -> Result<(), 
             format!("expected {expected}, found {actual}"),
         ))
     }
+}
+
+fn integer_type(position: Position, actual: Type) -> Result<ir::Number, Diagnostic> {
+    actual
+        .number()
+        .filter(|number| !number.floating())
+        .ok_or_else(|| {
+            Diagnostic::new(
+                position,
+                format!("expected an integer type, found {actual}"),
+            )
+        })
 }

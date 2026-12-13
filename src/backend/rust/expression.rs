@@ -1,17 +1,15 @@
-use crate::syntax::ast::{Expression, ExpressionKind, Operator};
+use crate::ir::{Expression, ExpressionKind, Literal, Number, Operator, Type};
 
 use super::Emitter;
 
 impl Emitter {
     pub fn expression(&mut self, expression: &Expression) -> String {
         match &expression.kind {
-            ExpressionKind::Integer(value) => format!("{value}_i64"),
-            ExpressionKind::Boolean(value) => value.to_string(),
-            ExpressionKind::Text(value) => format!("{value:?}"),
-            ExpressionKind::Name(name) => format!("v_{name}"),
+            ExpressionKind::Literal(literal) => literal_rust(literal, expression.ty),
+            ExpressionKind::Load(name) => format!("v_{name}"),
             ExpressionKind::Unary(operator, operand) => self.unary(*operator, operand),
             ExpressionKind::Binary(left, operator, right) => self.binary(left, *operator, right),
-            ExpressionKind::Expansion {
+            ExpressionKind::Scoped {
                 temporary,
                 argument,
                 body,
@@ -20,26 +18,43 @@ impl Emitter {
                 let body = self.expression(body);
                 format!("{{ let v_{temporary} = {argument}; {body} }}")
             }
-            ExpressionKind::Call(..) => {
-                unreachable!("macro call should be expanded during checking")
+            ExpressionKind::Select { condition, yes, no } => {
+                let condition = self.expression(condition);
+                let yes = self.expression(yes);
+                let no = self.expression(no);
+                format!("(if {condition} {{ {yes} }} else {{ {no} }})")
+            }
+            ExpressionKind::Convert {
+                value,
+                target,
+                checked,
+            } => {
+                let origin = value.ty.number().unwrap();
+                let value = self.expression(value);
+                if *checked {
+                    conversion(&value, origin, *target)
+                } else {
+                    format!("(({value}) as {})", target.rust())
+                }
+            }
+            ExpressionKind::Propagate(value) => {
+                self.propagation = true;
+                format!("cdt_propagate({})", self.expression(value))
             }
         }
     }
 
     fn unary(&mut self, operator: Operator, operand: &Expression) -> String {
-        if operator == Operator::Subtract
-            && matches!(operand.kind, ExpressionKind::Integer(n) if n == 1_u64 << 63)
-        {
-            return "i64::MIN".into();
-        }
-        let operand = self.expression(operand);
+        let number = operand.ty.number();
+        let value = self.expression(operand);
         match operator {
-            Operator::Add => operand,
-            Operator::Not => format!("!({operand})"),
+            Operator::Add => value,
+            Operator::Not | Operator::Complement => format!("!({value})"),
+            Operator::Subtract if number.is_some_and(Number::floating) => format!("-({value})"),
             Operator::Subtract => {
                 self.fatal = true;
                 format!(
-                    "({operand}).checked_neg().unwrap_or_else(|| cdt_fatal(\"integer overflow\"))"
+                    "({value}).checked_neg().unwrap_or_else(|| cdt_fatal(\"integer overflow\"))"
                 )
             }
             _ => unreachable!("invalid unary operator"),
@@ -47,39 +62,137 @@ impl Emitter {
     }
 
     fn binary(&mut self, left: &Expression, operator: Operator, right: &Expression) -> String {
+        use Operator::*;
+        let number = left.ty.number();
+        let right_number = right.ty.number();
         let left = self.expression(left);
         let right = self.expression(right);
+        let float = number.is_some_and(Number::floating);
+
         let symbol = match operator {
-            Operator::Equal => "==",
-            Operator::NotEqual => "!=",
-            Operator::Less => "<",
-            Operator::LessEqual => "<=",
-            Operator::Greater => ">",
-            Operator::GreaterEqual => ">=",
-            Operator::And => "&&",
-            Operator::Or => "||",
-            Operator::Add => return self.checked(&left, "checked_add", &right, "integer overflow"),
-            Operator::Subtract => {
-                return self.checked(&left, "checked_sub", &right, "integer overflow");
-            }
-            Operator::Multiply => {
-                return self.checked(&left, "checked_mul", &right, "integer overflow");
-            }
-            Operator::Divide => {
+            Equal | Xnor => "==",
+            NotEqual | Xor => "!=",
+            Less => "<",
+            LessEqual => "<=",
+            Greater => ">",
+            GreaterEqual => ">=",
+            And => "&&",
+            Or | Nor => "||",
+            BitAnd => "&",
+            BitOr => "|",
+            BitXor => "^",
+            Add if float => "+",
+            Subtract if float => "-",
+            Multiply if float => "*",
+            Divide if float => "/",
+            Remainder if float => "%",
+            Add => return self.checked(&left, "checked_add", &right, "integer overflow"),
+            Subtract => return self.checked(&left, "checked_sub", &right, "integer overflow"),
+            Multiply => return self.checked(&left, "checked_mul", &right, "integer overflow"),
+            Divide => {
                 return self.checked(&left, "checked_div", &right, "invalid integer division");
             }
-            Operator::Remainder => {
+            Remainder => {
                 self.fatal = true;
-                self.remainder = true;
-                return format!("cdt_remainder({left}, {right})");
+                let unit_case = if number.unwrap().signed() {
+                    "if cdt_r == -1 { 0 } else "
+                } else {
+                    ""
+                };
+                return format!(
+                    "{{ let cdt_l = {left}; let cdt_r = {right}; {unit_case}{{ cdt_l.checked_rem(cdt_r).unwrap_or_else(|| cdt_fatal(\"integer divisor is zero\")) }} }}"
+                );
             }
-            Operator::Not => unreachable!("invalid binary operator"),
+            ShiftLeft | ShiftRight => {
+                self.fatal = true;
+                let direction = if operator == ShiftLeft {
+                    "checked_shl"
+                } else {
+                    "checked_shr"
+                };
+                return format!(
+                    "({left}).{direction}(u32::try_from({right}).ok().unwrap_or(u32::MAX)).unwrap_or_else(|| cdt_fatal(\"shift distance is outside the integer width\"))"
+                );
+            }
+            Power => {
+                self.fatal = true;
+                return power(&left, &right, number.unwrap(), right_number.unwrap());
+            }
+            _ => unreachable!("invalid binary operator"),
         };
-        format!("(({left}) {symbol} ({right}))")
+        let negation = if operator == Nor { "!" } else { "" };
+        format!("{negation}(({left}) {symbol} ({right}))")
     }
 
     fn checked(&mut self, left: &str, method: &str, right: &str, failure: &str) -> String {
         self.fatal = true;
         format!("({left}).{method}({right}).unwrap_or_else(|| cdt_fatal({failure:?}))")
     }
+}
+
+fn literal_rust(literal: &Literal, ty: Type) -> String {
+    match literal {
+        Literal::Integer(value) => format!("{value}_{}", ty.number().unwrap().rust()),
+        Literal::Float(value) if ty == Type::Number(Number::F32) => {
+            format!("f32::from_bits({}_u32)", (*value as f32).to_bits())
+        }
+        Literal::Float(value) => format!("f64::from_bits({}_u64)", value.to_bits()),
+        Literal::Boolean(value) => value.to_string(),
+        Literal::Text(value) => format!("{value:?}"),
+    }
+}
+
+fn power(left: &str, right: &str, number: Number, exponent: Number) -> String {
+    let ty = number.rust();
+    if exponent.floating() {
+        let wider = if number == Number::F64 || exponent == Number::F64 {
+            "f64"
+        } else {
+            "f32"
+        };
+        return format!(
+            "{{ let cdt_l = {left}; let cdt_r = {right}; if cdt_r.is_nan() || cdt_r < 0.0 {{ cdt_fatal(\"invalid power exponent\") }} (cdt_l as {wider}).powf(cdt_r as {wider}) as {ty} }}"
+        );
+    }
+    let multiply = |left: &str, right: &str| {
+        if number.floating() {
+            format!("{left} * {right}")
+        } else {
+            format!(
+                "{left}.checked_mul({right}).unwrap_or_else(|| cdt_fatal(\"integer overflow\"))"
+            )
+        }
+    };
+    format!(
+        "{{ let mut cdt_base = {left}; let mut cdt_power = u64::try_from({right}).unwrap_or_else(|_| cdt_fatal(\"invalid power exponent\")); let mut cdt_result = 1_{ty}; while cdt_power != 0 {{ if cdt_power & 1 != 0 {{ cdt_result = {}; }} cdt_power >>= 1; if cdt_power != 0 {{ cdt_base = {}; }} }} cdt_result }}",
+        multiply("cdt_result", "cdt_base"),
+        multiply("cdt_base", "cdt_base")
+    )
+}
+
+fn conversion(value: &str, origin: Number, target: Number) -> String {
+    let ty = target.rust();
+    let test = match (origin.floating(), target.floating()) {
+        (false, false) => {
+            return format!(
+                "{ty}::try_from({value}).map_err(|_| \"conversion would change the numeric value\")"
+            );
+        }
+        (false, true) => format!(
+            "{{ let cdt_magnitude = (cdt_value as i128).unsigned_abs(); cdt_magnitude == 0 || 128 - cdt_magnitude.leading_zeros() - cdt_magnitude.trailing_zeros() <= {} }}",
+            target.precision()
+        ),
+        (true, false) => {
+            let (min, limit) = target.bounds();
+            format!(
+                "{{ let cdt_wide = f64::from(cdt_value); cdt_wide.is_finite() && cdt_wide.fract() == 0.0 && cdt_wide >= {min}_f64 && cdt_wide < {limit}_f64 }}"
+            )
+        }
+        (true, true) => {
+            format!("(cdt_value.is_nan() || f64::from(cdt_value as {ty}) == f64::from(cdt_value))")
+        }
+    };
+    format!(
+        "{{ let cdt_value = {value}; if {test} {{ Ok(cdt_value as {ty}) }} else {{ Err(\"conversion would change the numeric value\") }} }}"
+    )
 }

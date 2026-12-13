@@ -1,0 +1,194 @@
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Number {
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+    F32,
+    F64,
+}
+
+impl Number {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "i8" => Self::I8,
+            "i16" => Self::I16,
+            "i32" => Self::I32,
+            "i64" | "int" => Self::I64,
+            "u8" => Self::U8,
+            "u16" => Self::U16,
+            "u32" => Self::U32,
+            "u64" => Self::U64,
+            "usize" => Self::Usize,
+            "f32" => Self::F32,
+            "float" => Self::F64,
+            _ => return None,
+        })
+    }
+
+    pub fn rust(self) -> &'static str {
+        match self {
+            Self::I8 => "i8",
+            Self::I16 => "i16",
+            Self::I32 => "i32",
+            Self::I64 => "i64",
+            Self::U8 => "u8",
+            Self::U16 => "u16",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
+            Self::Usize => "usize",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+        }
+    }
+
+    pub fn signed(self) -> bool {
+        matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I64)
+    }
+
+    pub fn bits(self) -> u32 {
+        match self {
+            Self::I8 | Self::U8 => 8,
+            Self::I16 | Self::U16 => 16,
+            Self::I32 | Self::U32 | Self::F32 => 32,
+            Self::I64 | Self::U64 | Self::F64 => 64,
+            Self::Usize => usize::BITS,
+        }
+    }
+
+    pub fn floating(self) -> bool {
+        matches!(self, Self::F32 | Self::F64)
+    }
+
+    pub fn precision(self) -> u32 {
+        match self {
+            Self::F32 => f32::MANTISSA_DIGITS,
+            Self::F64 => f64::MANTISSA_DIGITS,
+            _ => self.bits() - u32::from(self.signed()),
+        }
+    }
+
+    pub fn bounds(self) -> (i128, i128) {
+        debug_assert!(!self.floating());
+        let limit = 1_i128 << self.precision();
+        (if self.signed() { -limit } else { 0 }, limit)
+    }
+
+    pub fn holds(self, value: i128) -> bool {
+        if self.floating() {
+            let magnitude = value.unsigned_abs();
+            magnitude == 0
+                || 128 - magnitude.leading_zeros() - magnitude.trailing_zeros() <= self.precision()
+        } else {
+            let (min, limit) = self.bounds();
+            (min..limit).contains(&value)
+        }
+    }
+
+    pub fn lossless_into(self, target: Self) -> bool {
+        if self.floating() {
+            return target.floating() && self.precision() <= target.precision();
+        }
+        if target.floating() {
+            return self.precision() <= target.precision();
+        }
+        let (min, limit) = self.bounds();
+        let (target_min, target_limit) = target.bounds();
+        min >= target_min && limit <= target_limit
+    }
+}
+
+impl fmt::Display for Number {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::I64 => "int",
+            Self::F64 => "float",
+            _ => self.rust(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Type {
+    Number(Number),
+    Bool,
+    Str,
+    Void,
+    Conversion(Number),
+}
+
+impl Type {
+    pub const INT: Self = Self::Number(Number::I64);
+
+    pub fn number(self) -> Option<Number> {
+        match self {
+            Self::Number(number) => Some(number),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(number) => number.fmt(out),
+            Self::Bool => out.write_str("bool"),
+            Self::Str => out.write_str("str"),
+            Self::Void => out.write_str("void"),
+            Self::Conversion(number) => write!(out, "Result[{number}, ConversionError]"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Operator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Power,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    And,
+    Or,
+    Nor,
+    Xor,
+    Xnor,
+    Not,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Complement,
+    ShiftLeft,
+    ShiftRight,
+}
+
+impl Operator {
+    pub fn is_comparison(self) -> bool {
+        matches!(
+            self,
+            Self::Equal
+                | Self::NotEqual
+                | Self::Less
+                | Self::LessEqual
+                | Self::Greater
+                | Self::GreaterEqual
+        )
+    }
+
+    pub fn is_shift(self) -> bool {
+        matches!(self, Self::ShiftLeft | Self::ShiftRight)
+    }
+}

@@ -79,3 +79,24 @@ fn emits_one_evaluation_of_a_multiply_used_macro_argument() {
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(run.stdout, format!("{}\n", number * 4).as_bytes());
 }
+
+#[test]
+fn exposes_source_mapping_and_resolved_static_values() {
+    let mut inputs = Inputs::new("scalar_projection");
+    let value = inputs.next(1, 1000);
+    let case = Case::new(&format!(
+        "constexpr size: int = {value} * 5\nprintln(size)\n"
+    ));
+    let export = case.cdt(&["--script", "-R", "-O0", "-o", "rust", "program.cdt"]);
+    assert!(export.status.success(), "{}", stderr(&export));
+    let source = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
+    let map = std::fs::read_to_string(case.path("rust/source-map.tsv")).unwrap();
+    assert!(source.contains(&format!("{}_i64", value * 5)));
+    assert!(!source.contains("checked_mul"));
+    let statement = source
+        .lines()
+        .position(|line| line.contains("write_stdout"))
+        .unwrap()
+        + 1;
+    assert!(map.lines().any(|line| line == format!("{statement}\t2\t1")));
+}

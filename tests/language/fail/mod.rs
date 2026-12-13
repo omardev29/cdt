@@ -27,3 +27,48 @@ fn traps_a_runtime_zero_divisor_without_losing_previous_output() {
         format!("{value}\n")
     );
 }
+
+#[test]
+fn rejects_fractional_and_unrepresentable_runtime_conversions() {
+    let mut generator = Inputs::new("lossy_conversion");
+    let offset = generator.next(1, 76);
+    for source in [
+        format!("println(convert({offset}.5, int)?)\n"),
+        format!("println(convert({}, u8)?)\n", 255 + offset),
+        "println(convert(u, float)?)\n".to_string(),
+        "println(convert(18446744073709551616.0, u64)?)\n".to_string(),
+    ] {
+        let case = Case::new(&format!("const u: u64 = 18446744073709551615\n{source}"));
+        let output = case.build_and_run(true);
+        assert_eq!(output.status.code(), Some(1), "{source}");
+        assert!(stderr(&output).contains("conversion would change the numeric value"));
+    }
+}
+
+#[test]
+fn keeps_shift_width_and_power_checks_in_release() {
+    let mut generator = Inputs::new("runtime_shifts");
+    let offset = generator.next(1, 250);
+    for (source, message) in [
+        (
+            format!(
+                "var count: int = {}\nvar n: u8 = 2\nprintln(n << count)\n",
+                8 + offset
+            ),
+            "shift distance",
+        ),
+        (
+            format!("var power: int = -{offset}\nprintln(2 ** power)\n"),
+            "invalid power exponent",
+        ),
+        (
+            format!("var base: i8 = {}\nprintln(base ** 3)\n", 6 + offset % 20),
+            "integer overflow",
+        ),
+    ] {
+        let case = Case::new(&source);
+        let output = case.build_and_run(true);
+        assert_eq!(output.status.code(), Some(1), "{source}");
+        assert!(stderr(&output).contains(message), "{}", stderr(&output));
+    }
+}

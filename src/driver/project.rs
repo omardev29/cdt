@@ -5,6 +5,7 @@ use std::{
 };
 
 use crate::{
+    backend::rust::{Emission, SourceMap},
     cli::{Mode, Options},
     stdlib,
 };
@@ -36,14 +37,15 @@ dependencies = [
 ]
 "#;
 
-pub fn write(root: &Path, rust: &str, optimization: &str) -> io::Result<()> {
+pub fn write(root: &Path, rust: &Emission, optimization: &str) -> io::Result<()> {
     let optimization = match optimization {
         "s" => "\"s\"",
         "z" => "\"z\"",
         number => number,
     };
     fs::create_dir(root.join("src"))?;
-    fs::write(root.join("src/main.rs"), rust)?;
+    fs::write(root.join("src/main.rs"), &rust.source)?;
+    fs::write(root.join("source-map.tsv"), rust.source_map.serialize())?;
     fs::write(root.join("Cargo.lock"), LOCK)?;
     fs::write(
         root.join("Cargo.toml"),
@@ -54,7 +56,7 @@ pub fn write(root: &Path, rust: &str, optimization: &str) -> io::Result<()> {
     stdlib::write_into(&root.join("cdelta-std"))
 }
 
-pub fn run_cargo(root: &Path, options: &Options) -> Result<(), String> {
+pub fn run_cargo(root: &Path, options: &Options, source_map: &SourceMap) -> Result<(), String> {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let root = root
         .canonicalize()
@@ -88,7 +90,7 @@ pub fn run_cargo(root: &Path, options: &Options) -> Result<(), String> {
         Err(format!(
             "Rust backend failed ({}):\n{}",
             result.status,
-            stderr.trim_end()
+            source_map.remap(stderr.trim_end(), &options.input)
         ))
     }
 }

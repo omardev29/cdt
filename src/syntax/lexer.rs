@@ -1,21 +1,29 @@
 use crate::diagnostics::{Diagnostic, Position};
 
-use super::ast::Operator;
+use crate::ir::Operator;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Kind {
     Identifier(String),
     Reserved,
     Integer(u64),
+    Float(String),
     Text(String),
     Func,
     Var,
     Const,
+    Constexpr,
+    Inline,
     Return,
     If,
     Elif,
     Else,
     While,
+    For,
+    In,
+    As,
+    Break,
+    Continue,
     True,
     False,
     Operator(Operator),
@@ -24,6 +32,10 @@ pub enum Kind {
     Colon,
     Semicolon,
     Assign,
+    Compound(Operator),
+    Comma,
+    Range,
+    Question,
     Arrow,
     Newline,
     Indent,
@@ -196,7 +208,7 @@ fn scan_line(
                 continue;
             }
             b'"' => scan_text(rest, position)?,
-            b'0'..=b'9' => scan_integer(rest, position)?,
+            b'0'..=b'9' => scan_number(rest, position)?,
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                 let width = rest
                     .bytes()
@@ -226,22 +238,66 @@ fn identifier(text: &str) -> Kind {
         "func" => Kind::Func,
         "var" => Kind::Var,
         "const" => Kind::Const,
+        "constexpr" => Kind::Constexpr,
+        "inline" => Kind::Inline,
         "return" => Kind::Return,
         "if" => Kind::If,
         "elif" => Kind::Elif,
         "else" => Kind::Else,
         "while" => Kind::While,
+        "for" => Kind::For,
+        "in" => Kind::In,
+        "as" => Kind::As,
+        "break" => Kind::Break,
+        "continue" => Kind::Continue,
         "true" => Kind::True,
         "false" => Kind::False,
         "and" => Kind::Operator(Operator::And),
         "or" => Kind::Operator(Operator::Or),
+        "nor" => Kind::Operator(Operator::Nor),
+        "xor" => Kind::Operator(Operator::Xor),
+        "xnor" => Kind::Operator(Operator::Xnor),
         "not" => Kind::Operator(Operator::Not),
-        "import" | "export" | "using" | "constexpr" | "inline" | "class" | "abstract"
-        | "extends" | "override" | "private" | "public" | "enum" | "as" | "match" | "case"
-        | "for" | "in" | "try" | "catch" | "throw" | "break" | "continue" | "nor" | "xor"
-        | "xnor" | "self" | "super" | "null" => Kind::Reserved,
+        "import" | "export" | "using" | "class" | "abstract" | "extends" | "override"
+        | "private" | "public" | "enum" | "match" | "case" | "try" | "catch" | "throw" | "self"
+        | "super" | "null" => Kind::Reserved,
         _ => Kind::Identifier(text.to_owned()),
     }
+}
+
+fn scan_number(text: &str, position: Position) -> Result<(Kind, usize), Diagnostic> {
+    let bytes = text.as_bytes();
+    if !text.starts_with("0x") && !text.starts_with("0o") && !text.starts_with("0b") {
+        let digits = |part: &[u8]| {
+            part.iter()
+                .take_while(|b| b.is_ascii_digit() || **b == b'_')
+                .count()
+        };
+        let mut end = digits(bytes);
+        let mut parts = vec![&text[..end]];
+        if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+            let start = end + 1;
+            end = start + digits(&bytes[start..]);
+            parts.push(&text[start..end]);
+        }
+        if matches!(bytes.get(end), Some(b'e' | b'E')) {
+            let mut start = end + 1;
+            if matches!(bytes.get(start), Some(b'+' | b'-')) {
+                start += 1;
+            }
+            end = start + digits(&bytes[start..]);
+            parts.push(&text[start..end]);
+        }
+        if parts.len() > 1 {
+            if parts.iter().any(|part| part.split('_').any(str::is_empty))
+                || bytes.get(end).is_some_and(|byte| identifier_byte(*byte))
+            {
+                return Err(Diagnostic::new(position, "invalid floating-point literal"));
+            }
+            return Ok((Kind::Float(text[..end].replace('_', "")), end));
+        }
+    }
+    scan_integer(text, position)
 }
 
 fn scan_integer(text: &str, position: Position) -> Result<(Kind, usize), Diagnostic> {
@@ -303,12 +359,33 @@ fn scan_text(text: &str, position: Position) -> Result<(Kind, usize), Diagnostic
 }
 
 fn punctuation(text: &str) -> Option<(Kind, usize)> {
+    for (spelling, operator) in [
+        ("**=", Operator::Power),
+        ("<<=", Operator::ShiftLeft),
+        (">>=", Operator::ShiftRight),
+        ("+=", Operator::Add),
+        ("-=", Operator::Subtract),
+        ("*=", Operator::Multiply),
+        ("/=", Operator::Divide),
+        ("%=", Operator::Remainder),
+        ("&=", Operator::BitAnd),
+        ("|=", Operator::BitOr),
+        ("^=", Operator::BitXor),
+    ] {
+        if text.starts_with(spelling) {
+            return Some((Kind::Compound(operator), spelling.len()));
+        }
+    }
     let pair = match text.as_bytes().get(..2) {
         Some(b"->") => Some(Kind::Arrow),
         Some(b"==") => Some(Kind::Operator(Operator::Equal)),
         Some(b"!=") => Some(Kind::Operator(Operator::NotEqual)),
         Some(b"<=") => Some(Kind::Operator(Operator::LessEqual)),
         Some(b">=") => Some(Kind::Operator(Operator::GreaterEqual)),
+        Some(b"**") => Some(Kind::Operator(Operator::Power)),
+        Some(b"<<") => Some(Kind::Operator(Operator::ShiftLeft)),
+        Some(b">>") => Some(Kind::Operator(Operator::ShiftRight)),
+        Some(b"..") => Some(Kind::Range),
         _ => None,
     };
     if let Some(kind) = pair {
@@ -319,6 +396,8 @@ fn punctuation(text: &str) -> Option<(Kind, usize)> {
         b')' => Kind::RightParen,
         b':' => Kind::Colon,
         b';' => Kind::Semicolon,
+        b',' => Kind::Comma,
+        b'?' => Kind::Question,
         b'=' => Kind::Assign,
         b'+' => Kind::Operator(Operator::Add),
         b'-' => Kind::Operator(Operator::Subtract),
@@ -327,6 +406,10 @@ fn punctuation(text: &str) -> Option<(Kind, usize)> {
         b'%' => Kind::Operator(Operator::Remainder),
         b'<' => Kind::Operator(Operator::Less),
         b'>' => Kind::Operator(Operator::Greater),
+        b'&' => Kind::Operator(Operator::BitAnd),
+        b'|' => Kind::Operator(Operator::BitOr),
+        b'^' => Kind::Operator(Operator::BitXor),
+        b'~' => Kind::Operator(Operator::Complement),
         _ => return None,
     };
     Some((kind, 1))

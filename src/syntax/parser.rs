@@ -1,7 +1,10 @@
-use crate::diagnostics::Diagnostic;
+use crate::{
+    diagnostics::Diagnostic,
+    ir::{Number, Operator, Type},
+};
 
 use super::{
-    ast::{Expression, ExpressionKind, Operator, Program, Statement, StatementKind, Type},
+    ast::{Expression, ExpressionKind, Program, Statement, StatementKind},
     lexer::{Kind, Token},
 };
 
@@ -44,7 +47,10 @@ impl Parser {
         let (result, body) = if script {
             (Type::Void, self.statements(&Kind::End))
         } else {
-            while self.peek().kind == Kind::Const {
+            while matches!(
+                self.peek().kind,
+                Kind::Const | Kind::Constexpr | Kind::Inline
+            ) {
                 globals.push(self.simple_statement()?);
                 self.expect(Kind::Newline, "expected a newline after module constant")?;
             }
@@ -65,7 +71,7 @@ impl Parser {
             )?;
             self.expect(Kind::Arrow, "expected '->' before the return type")?;
             let result = self.type_name()?;
-            if result != Type::Void && result != Type::Int {
+            if result != Type::Void && result != Type::INT {
                 return Err(Diagnostic::new(position, "main must return void or int"));
             }
             (result, self.block()?)
@@ -116,14 +122,15 @@ impl Parser {
     fn type_name(&mut self) -> Result<Type, Diagnostic> {
         let position = self.peek().position;
         match self.name()?.as_str() {
-            "int" => Ok(Type::Int),
             "bool" => Ok(Type::Bool),
             "str" => Ok(Type::Str),
             "void" => Ok(Type::Void),
-            name => Err(Diagnostic::new(
-                position,
-                format!("type '{name}' is not supported in this release of cdt"),
-            )),
+            name => Number::from_name(name).map(Type::Number).ok_or_else(|| {
+                Diagnostic::new(
+                    position,
+                    format!("type '{name}' is not supported in this release of cdt"),
+                )
+            }),
         }
     }
 
@@ -170,6 +177,24 @@ impl Parser {
                 condition: self.expression(0)?,
                 body: self.block()?,
             }
+        } else if self.take_if(&Kind::For) {
+            let name = self.name()?;
+            self.expect(
+                Kind::Colon,
+                "expected a type annotation for the loop binding",
+            )?;
+            let declared = self.type_name()?;
+            self.expect(Kind::In, "expected 'in' after loop binding")?;
+            let start = self.expression(0)?;
+            self.expect(Kind::Range, "expected '..' in the loop range")?;
+            let end = self.expression(0)?;
+            StatementKind::For {
+                name,
+                declared,
+                start,
+                end,
+                body: self.block()?,
+            }
         } else {
             loop {
                 statements.push(self.simple_statement()?);
@@ -189,8 +214,10 @@ impl Parser {
 
     fn simple_statement(&mut self) -> Result<Statement, Diagnostic> {
         let position = self.peek().position;
+        let inline = self.take_if(&Kind::Inline);
         let mutable = self.take_if(&Kind::Var);
-        let kind = if mutable || self.take_if(&Kind::Const) {
+        let static_value = self.take_if(&Kind::Constexpr);
+        let kind = if mutable || static_value || self.take_if(&Kind::Const) {
             let name = self.name()?;
             self.expect(
                 Kind::Colon,
@@ -202,8 +229,18 @@ impl Parser {
                 name,
                 declared,
                 mutable,
+                static_value,
                 value: self.expression(0)?,
             }
+        } else if inline {
+            return Err(Diagnostic::new(
+                position,
+                "expected a binding after 'inline'",
+            ));
+        } else if self.take_if(&Kind::Break) {
+            StatementKind::Break
+        } else if self.take_if(&Kind::Continue) {
+            StatementKind::Continue
         } else if self.take_if(&Kind::Return) {
             let value = match self.peek().kind {
                 Kind::Newline | Kind::Semicolon => None,
@@ -222,6 +259,29 @@ impl Parser {
                     name,
                     value: self.expression(0)?,
                 }
+            } else if let Some(Token {
+                kind: Kind::Compound(operator),
+                position,
+            }) = self
+                .tokens
+                .next_if(|token| matches!(token.kind, Kind::Compound(_)))
+            {
+                let left = Box::new(Expression {
+                    position,
+                    kind: ExpressionKind::Name(name.clone()),
+                });
+                let right = Box::new(self.expression(0)?);
+                StatementKind::Assign {
+                    name,
+                    value: Expression {
+                        position,
+                        kind: ExpressionKind::Binary(left, operator, right),
+                    },
+                }
+            } else if name == "convert" {
+                let value = self.call(name, position)?;
+                let value = self.postfix(value, 0)?;
+                StatementKind::Discard(value)
             } else {
                 let newline = match name.as_str() {
                     "print" => false,
@@ -258,26 +318,29 @@ impl Parser {
                 position,
                 kind: ExpressionKind::Integer(value),
             },
+            Kind::Float(value) => Expression {
+                position,
+                kind: ExpressionKind::Float(value),
+            },
             Kind::Text(value) => Expression {
                 position,
                 kind: ExpressionKind::Text(value),
             },
-            Kind::Identifier(name) => {
-                let kind = if self.take_if(&Kind::LeftParen) {
-                    let argument = self.expression(0)?;
-                    self.expect(Kind::RightParen, "expected ')' after macro argument")?;
-                    ExpressionKind::Call(name, Box::new(argument))
-                } else {
-                    ExpressionKind::Name(name)
-                };
-                Expression { position, kind }
+            Kind::Identifier(name) if self.peek().kind == Kind::LeftParen => {
+                self.call(name, position)?
             }
+            Kind::Identifier(name) => Expression {
+                position,
+                kind: ExpressionKind::Name(name),
+            },
             Kind::True | Kind::False => Expression {
                 position,
                 kind: ExpressionKind::Boolean(token.kind == Kind::True),
             },
-            Kind::Operator(op @ (Operator::Add | Operator::Subtract | Operator::Not)) => {
-                let binding = if op == Operator::Not { 3 } else { 6 };
+            Kind::Operator(
+                op @ (Operator::Add | Operator::Subtract | Operator::Not | Operator::Complement),
+            ) => {
+                let binding = if op == Operator::Not { 4 } else { 14 };
                 Expression {
                     position,
                     kind: ExpressionKind::Unary(op, Box::new(self.expression(binding)?)),
@@ -287,7 +350,11 @@ impl Parser {
         };
 
         let mut compared = false;
-        while let Kind::Operator(op) = self.peek().kind {
+        loop {
+            left = self.postfix(left, minimum)?;
+            let Kind::Operator(op) = self.peek().kind else {
+                break;
+            };
             let Some(binding) = Self::precedence(op) else {
                 break;
             };
@@ -302,28 +369,104 @@ impl Parser {
                 ));
             }
             compared = op.is_comparison();
-            let right = self.expression(binding + 1)?;
+            let right = self.expression(binding + u8::from(op != Operator::Power))?;
             left = Expression {
                 position: operator.position,
                 kind: ExpressionKind::Binary(Box::new(left), op, Box::new(right)),
             };
         }
+        if minimum == 0 && self.take_if(&Kind::If) {
+            let position = left.position;
+            let condition = Box::new(self.expression(0)?);
+            self.expect(Kind::Else, "expected 'else' in conditional expression")?;
+            let no = Box::new(self.expression(0)?);
+            left = Expression {
+                position,
+                kind: ExpressionKind::Select {
+                    condition,
+                    yes: Box::new(left),
+                    no,
+                },
+            };
+        }
         Ok(left)
+    }
+
+    fn call(
+        &mut self,
+        name: String,
+        position: crate::diagnostics::Position,
+    ) -> Result<Expression, Diagnostic> {
+        self.expect(Kind::LeftParen, "expected '(' after call name")?;
+        let value = Box::new(self.expression(0)?);
+        let kind = if name == "convert" {
+            self.expect(
+                Kind::Comma,
+                "expected a target type after the conversion value",
+            )?;
+            let target = self.numeric_type()?;
+            ExpressionKind::Convert {
+                value,
+                target,
+                checked: true,
+            }
+        } else {
+            ExpressionKind::Call(name, value)
+        };
+        self.expect(Kind::RightParen, "expected ')' after call arguments")?;
+        Ok(Expression { position, kind })
+    }
+
+    fn numeric_type(&mut self) -> Result<Number, Diagnostic> {
+        let position = self.peek().position;
+        self.type_name()?
+            .number()
+            .ok_or_else(|| Diagnostic::new(position, "expected a numeric type"))
+    }
+
+    fn postfix(&mut self, mut value: Expression, minimum: u8) -> Result<Expression, Diagnostic> {
+        loop {
+            let position = self.peek().position;
+            if minimum <= 15 && self.take_if(&Kind::Question) {
+                value = Expression {
+                    position,
+                    kind: ExpressionKind::Propagate(Box::new(value)),
+                };
+            } else if minimum <= 12 && self.take_if(&Kind::As) {
+                let target = self.numeric_type()?;
+                value = Expression {
+                    position,
+                    kind: ExpressionKind::Convert {
+                        value: Box::new(value),
+                        target,
+                        checked: false,
+                    },
+                };
+            } else {
+                return Ok(value);
+            }
+        }
     }
 
     fn precedence(op: Operator) -> Option<u8> {
         Some(match op {
-            Operator::Or => 1,
-            Operator::And => 2,
+            Operator::Or | Operator::Nor => 1,
+            Operator::Xor | Operator::Xnor => 2,
+            Operator::And => 3,
             Operator::Equal
             | Operator::NotEqual
             | Operator::Less
             | Operator::LessEqual
             | Operator::Greater
-            | Operator::GreaterEqual => 3,
-            Operator::Add | Operator::Subtract => 4,
-            Operator::Multiply | Operator::Divide | Operator::Remainder => 5,
-            Operator::Not => return None,
+            | Operator::GreaterEqual => 5,
+            Operator::BitOr => 6,
+            Operator::BitXor => 7,
+            Operator::BitAnd => 8,
+            Operator::ShiftLeft | Operator::ShiftRight => 9,
+            Operator::Add | Operator::Subtract => 10,
+            Operator::Multiply | Operator::Divide | Operator::Remainder => 11,
+            Operator::Power => 14,
+            Operator::Not | Operator::Complement => return None,
         })
     }
 }
