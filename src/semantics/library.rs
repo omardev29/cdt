@@ -1,8 +1,8 @@
 use crate::{
     diagnostics::{Diagnostic, Position},
     ir::{
-        Atom, Expression, ExpressionKind as E, Literal, Native, Number, OutputStream, StdError,
-        Type,
+        Atom, Expression, ExpressionKind as E, Literal, Native, Number, Operator, OutputStream,
+        StdError, Type,
     },
     syntax::ast::{Argument, Expression as Source, ExpressionKind as S},
 };
@@ -181,7 +181,7 @@ impl Checker<'_> {
                     .or_else(|| context.and_then(Type::number))
                     .or_else(|| {
                         args.iter()
-                            .any(|arg| matches!(arg.kind, S::Float(_)))
+                            .any(|arg| float_literal(arg))
                             .then_some(Number::F64)
                     })
                     .unwrap_or(if floating { Number::F64 } else { Number::I64 });
@@ -339,6 +339,14 @@ impl Checker<'_> {
         };
         values.push(step);
         Ok(ty)
+    }
+}
+
+fn float_literal(source: &Source) -> bool {
+    match &source.kind {
+        S::Float(_) => true,
+        S::Unary(Operator::Add | Operator::Subtract, operand) => float_literal(operand),
+        _ => false,
     }
 }
 

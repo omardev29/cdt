@@ -703,6 +703,11 @@ impl Parser {
                 .0
                 .get(1)
                 .is_some_and(|token| token.kind == Kind::Colon)
+                && !self
+                    .tokens
+                    .0
+                    .get(2)
+                    .is_some_and(|token| token.kind == Kind::Colon)
             {
                 let name = self.name()?;
                 self.take_if(&Kind::Colon);

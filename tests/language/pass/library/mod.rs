@@ -78,8 +78,8 @@ example!(
 );
 example!(
     offers_float_rounding_and_sqrt,
-    "println(sqrt(49.0)); println(round(-2.5)); println(trunc(-2.9)); println($n)\n",
-    "7\n-3\n-2\n$n\n"
+    "println(sqrt(49.0)); println(round(-2.5)); println(trunc(-2.9)); println(abs(-$n.5)); println(max(-1.5, -2.5))\n",
+    "7\n-3\n-2\n$n.5\n-1.5\n"
 );
 example!(
     checked_math_returns_success_and_typed_failure,
