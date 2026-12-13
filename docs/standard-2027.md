@@ -326,7 +326,7 @@ Expansion occurs at transpilation. The resulting calculation occurs at runtime u
 
 ## 10. Standard library contracts
 
-The library is linked according to use. It exposes simple, portable C∆ contracts for the following modules. Console, collections, text, mathematics, files, and time are the initial areas. Networking, threads, channels, and async are deferred.
+The library is linked according to use. Its names, results, effects, and ownership rules are part of the C∆ standard. The reference `std` implementation is a Rust library separate from cdt, built on Rust `std` and platform adapters. It can be built and tested independently and reused by different backends and compilers. Console, collections, text, mathematics, files, and time are the initial areas. Networking, threads, channels, and async are deferred.
 
 | Module | Draft surface | Initial Rust implementation |
 | --- | --- | --- |
@@ -338,6 +338,22 @@ The library is linked according to use. It exposes simple, portable C∆ contrac
 | `std.fs` | `Path`, `read_text`, `write_text`, `read_bytes`, `open` | `std::path`, `std::fs` |
 | `std.time` | `Duration`, `monotonic_now`, `wall_now` | `Duration`, `Instant`, `SystemTime` |
 | `std.random` | `try_random` and a reproducible local generator | Random backend adapter |
+
+### Shared implementation across backends
+
+The library has one shared Rust core. The first cdt backend consumes it as a Rust dependency and can use direct typed calls and specialization where representations agree. Backends that do not emit Rust use a small, versioned C ABI facade that calls the same core. The facade is introduced in phases, starting with concrete services such as console I/O, files, buffers, and time. It is a compiler linking interface distinct from the C∆ source API.
+
+A JIT backend can load or link the facade for its target and resolve its symbols before running generated code. Its library calls use the same portable operations as the Rust backend. The backend checks the target, ABI version, and required capabilities for compatibility. Artifacts record the C∆ standard, library version, and ABI version where applicable. An independent compiler can use the same facade without depending on cdt's internal formats. The Rust package, the language edition, and the facade ABI have separate versioning.
+
+The facade uses the target C calling convention, scalars with defined representations, buffers with lengths, status codes, and opaque handles. Each operation defines the nullability, lifetime, and ownership of its buffers and handles. Memory and resources owned by the library are released through its matching operation. Errors cross as explicit statuses. Panics and exceptions must not propagate into another backend. Internal Rust representations such as `Vec`, `String`, and `Result` stay on the library side. Generic and low-level operations specialized by a backend can keep native representations under the same language contracts without routing each access through the facade.
+
+Both access paths use a shared conformance corpus. The facade is an implementation capability. Closing the source standard does not require fixing a general binary ABI for C∆ types.
+
+### libc providers
+
+The core uses Rust `std` behind the C∆ API. When an operation needs or benefits from a libc function, a platform adapter can use the version available for the target. For example, `x86_64-unknown-linux-gnu` selects glibc and `x86_64-unknown-linux-musl` selects musl. Each binary is built and linked for its target libc. Headers, linker metadata, and libraries must match that target, including in cross-compilation.
+
+When two providers implement a portable operation, both adapters preserve the same C∆ contract. They normalize representations, error codes, and observable effects, and share conformance cases wherever both targets are supported. A function specific to one libc is exposed as a platform capability. If a target lacks it, the operation reports unavailability through its diagnostic or API result contract. Native adapters and the facade remain subject to the FFI, diagnostic, and `--deny-unsafe` policies.
 
 ### Console, text, and files
 
@@ -569,6 +585,8 @@ The compiler, Rust standard library distribution, and system toolchain are the t
 ## 14. Implementation notes for the Rust backend
 
 The driver selects edition, target, profile, and directives before parsing. The lexer preserves spans and trivia, and the parser uses a structural grammar with precedence parsing and recovery at line, block, and delimiter boundaries. Resolution binds imports, `using` aliases, exports, overloads, and signatures. Semantic analysis produces typed HIR, applies the ownership and error rules, and lowers to a backend-independent IR with explicit places, borrowing, moves, calls, error exits, fatal exits, and destruction. The frontend and IR do not depend on Rust's AST, types, or lifetimes.
+
+The IR identifies standard library operations by their C∆ contracts. The Rust backend can use the typed API of the shared library, while a future backend such as a JIT can resolve the applicable C ABI entry points. Runtime resolution includes the selected library version and required capabilities.
 
 The Rust backend preserves recoverable source ranges and reconstructs structured control. It emits lifetimes and scopes implementing loans already checked by the frontend, and uses safe references and slices where possible. It respects evaluation order when a Rust surface operator would reorder effects. For example, it emits separate read, evaluate, and write operations for a compound assignment, checks a shift count before narrowing it, and returns zero for signed-minimum remainder by `-1` without invoking a failing Rust remainder. In a supported environment, rejection of emitted Rust for a conforming C∆ program is a cdt defect. A missing dependency, unavailable toolchain, or incompatible ABI is reported at its actual boundary.
 
