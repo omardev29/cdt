@@ -1,5 +1,5 @@
 // Iterate over fields as borrowed views of the original string.
 func main() -> void:
-	auto line = String("apples,pears,plums")
+	var line: String = "apples,pears,plums"
 	for fruit: str in split(line, ","):
 		println(fruit)

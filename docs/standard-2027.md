@@ -186,7 +186,16 @@ Inference works over resolved call graphs and reaches a fixed point per recursiv
 
 A loan ends at its last use on each control path. Shared readers can coexist with one another, and a writer needs exclusivity. An exclusive original is suspended while a reborrow is active. Distinct fields, distinct constant indices in a fixed array, and the views from `split_at` can be recognized as disjoint. Two arbitrary dynamic indices do not establish disjointness. A returned reference needs a single identifiable argument or static storage origin. The initial implementation accepts local views and single-origin returns. Borrowed content in aggregated classes, collections, and `Variant` is phased separately. Owned values are destroyed in reverse order within their scope, including on normal typed error propagation.
 
-`String(text)` explicitly owns a copy of the input text. `owner.view()` borrows a read-only text or array view from a named owner. `owner.append(text)` mutates a writable `String` and needs an exclusive loan of its storage. On a fixed array or an existing slice, `split_at(cut)` returns a pair of views in a checked result. A pair pattern such as `case Ok((left: Slice[int], right: Slice[int])):` binds both halves. Their ability to write comes from the source loan.
+A variable declared with `var name: String = text` owns a copy when the initializer has type `str`. The initializer is evaluated once. Its annotation supplies the request for an owned copy, including when the initializer is a borrowed view or a text literal. This rule applies only to initializers of `var` declarations with declared type `String`. `String(text)` explicitly creates the same owned copy and can be used with `auto`. An ordinary text literal on its own has type `str`.
+
+```cdelta
+var greeting: String = "Hello"
+var view: str = "Hello"
+var copy: String = view
+auto another = String(view)
+```
+
+`owner.view()` borrows a read-only text or array view from a named owner. `owner.append(text)` mutates a writable `String` and needs an exclusive loan of its storage. On a fixed array or an existing slice, `split_at(cut)` returns a pair of views in a checked result. A pair pattern such as `case Ok((left: Slice[int], right: Slice[int])):` binds both halves. Their ability to write comes from the source loan.
 
 When a typed flow requires two concurrent owners of an eligible C∆ instance and a loan cannot cover the uses, cdt can select reference-counted storage. This is a semantic decision, independent of `-O`. It applies to read-only sharing without an external resource that requires unique destruction. A write requires proving exclusive access again. Foreign ownership transfers and non-shareable values retain the unique transfer or cause a diagnostic if the proposed use is inconsistent. A single-threaded backend can use `Rc`, destroying the object at the last owner. `-verbose-rust` identifies such promotions. Implicit cross-thread sharing is outside this initial model.
 

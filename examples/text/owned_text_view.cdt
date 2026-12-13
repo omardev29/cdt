@@ -1,6 +1,7 @@
 // Use a borrowed str until its last use, then mutate the owning String.
 func main() -> void:
-	auto line = String("Draft")
+	var draft: str = "Draft"
+	var line: String = draft
 	auto preview = line.view()
 	println(preview)
 	line.append(" ready")

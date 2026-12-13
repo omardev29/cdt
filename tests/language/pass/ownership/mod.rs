@@ -20,6 +20,11 @@ macro_rules! check {
 }
 
 check!(
+    initializes_annotated_string_from_literal_and_borrowed_text,
+    "var original: String = \"é$n\"\nauto view = original.view()\nvar copied: String = view\noriginal.append(\"!\")\ncopied.append(\"?\")\nprintln(original)\nprintln(copied)\n",
+    "é$n!\né$n?\n"
+);
+check!(
     shared_parameter,
     "func show(text: String) -> void:\n\tprintln(text)\nauto content = String(\"$n\")\nshow(content)\nprintln(content)\n",
     "$n\n$n\n"

@@ -3,6 +3,7 @@ func show(title: String) -> void:
 	println(title)
 
 func main() -> void:
+	// Use String(...) to infer an owned type with auto.
 	auto title = String("Field notes")
 	show(title)
 	println(title)

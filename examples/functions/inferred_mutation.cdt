@@ -3,6 +3,6 @@ func add_period(title: String) -> void:
 	title.append(".")
 
 func main() -> void:
-	auto title = String("Done")
+	var title: String = "Done"
 	add_period(title)
 	println(title)

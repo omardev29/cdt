@@ -84,7 +84,11 @@ the planned `cdt add` and `cdt vendor` commands for 0.10.
 
 ## Ownership
 
-Version 0.6 supports local owned `String` values via `String(text)`.
+Use `var title: String = "Hello"` to create an owned copy of a text literal
+or `var title: String = view` to copy a `str` view. The explicit constructor
+also works, for example `auto title = String(view)`. A plain literal with
+`auto` infers `str`.
+
 `owner.view()` borrows UTF-8 text and `owner.append(text)` modifies a
 writable owner. cdt infers read, modify, and consume modes from bodies and
 resolved calls, including recursion. A view's loan follows its uses.

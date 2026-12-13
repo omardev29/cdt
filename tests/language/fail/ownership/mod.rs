@@ -75,3 +75,21 @@ fn rejects_borrowed_payloads_and_mutation_during_iteration() {
         "access conflicts with a live view",
     );
 }
+
+#[test]
+fn text_copy_is_specific_to_annotated_variable_initializers() {
+    for (source, message) in [
+        ("var text: String = $n\n", "expected String, found int"),
+        (
+            "var text: String = \"a\"\ntext = \"b\"\n",
+            "expected String, found str",
+        ),
+        ("const text: String = \"a\"\n", "expected String, found str"),
+        (
+            "func text() -> String:\n\treturn \"a\"\n",
+            "expected String, found str",
+        ),
+    ] {
+        rejects(source, message);
+    }
+}

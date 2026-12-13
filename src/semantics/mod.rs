@@ -206,7 +206,7 @@ impl Checker<'_> {
                 declared,
                 mutable,
                 static_value,
-                value,
+                value: initializer,
             } => {
                 let declared = declared
                     .map(|ty| self.resolve_type(ty, position))
@@ -214,11 +214,17 @@ impl Checker<'_> {
                 if declared == Some(Type::Void) {
                     return Err(Diagnostic::new(position, "bindings cannot have type void"));
                 }
-                let mut value = if let Some(declared) = declared {
-                    self.expect(value, declared, guaranteed)?
-                } else {
-                    self.expression(value, None, guaranteed)?
-                };
+                let mut value = self.expression(initializer, declared, guaranteed)?;
+                if let Some(expected) = declared {
+                    if *mutable && expected == Type::String && value.ty == Type::Str {
+                        value = Expression::new(
+                            value.position,
+                            Type::String,
+                            ExpressionKind::OwnText(Box::new(value)),
+                        );
+                    }
+                    require_type(initializer.position, value.ty, expected)?;
+                }
                 if value.ty == Type::Void {
                     return Err(Diagnostic::new(
                         value.position,
