@@ -1,0 +1,25 @@
+name: Linux tests
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Linux shard ${{ matrix.shard }}/10
+    runs-on: ubuntu-latest
+    container: rust:1.100.1-bookworm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run assigned tests
+        run: bash .github/scripts/test-shard.sh "${{ matrix.shard }}" 10

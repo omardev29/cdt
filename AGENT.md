@@ -22,7 +22,7 @@
 - Keep generated Rust snapshots and structural assertions in `tests/rust_output/`. An output snapshot supplements a behavior test and has its own acceptance criteria.
 - For optimization changes, compare optimized and `-O0` behavior and assert which transformation happened. Include effects, faults, cleanup, and evaluation order where relevant.
 - Test each verifier integration with a proof that succeeds, a counterexample, and an unsupported or inconclusive case. Preserve the reported bounds and assumptions in the checks.
-- Once the Cargo workspace exists, run the relevant focused tests, the Linux release end-to-end suite, and the workspace checks appropriate for the change. Explain any unverified result in the change summary.
+- Run the local smoke suite before pushing. GitHub Actions owns the full Linux release suite and runs ten mutually exclusive shards on every push. Explain any unverified result in the change summary.
 
 ## Builds and dependencies
 

@@ -43,9 +43,11 @@ The semantic checker produces typed, backend-independent IR. The scalar subset i
 ## Tests
 
 ```sh
-cargo test --workspace --frozen --release
-CDT_TEST_SEED=42 cargo test --workspace --frozen --release
+bash .github/scripts/test-smoke.sh
+CDT_TEST_SEED=42 bash .github/scripts/test-shard.sh 3 10
 ```
+
+GitHub Actions runs ten Linux jobs using the official Rust image for the pinned toolchain. Each job lists the tests, sorts names within each suite, and runs its share by ordinal modulo ten. CI derives distinct, replayable seeds from the commit and shard index. Use `--list` to see a shard without running its cases. The smoke command runs locally before a push.
 
 The default run varies bounded inputs in most language cases. Failures report the program and seed for replay. The language suite compiles and executes Linux binaries. CLI diagnostics and the offline generated Rust project are checked separately.
 
