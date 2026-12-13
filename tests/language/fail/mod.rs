@@ -72,3 +72,5 @@ fn keeps_shift_width_and_power_checks_in_release() {
         assert!(stderr(&output).contains(message), "{}", stderr(&output));
     }
 }
+
+mod ranges;

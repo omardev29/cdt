@@ -2,6 +2,7 @@ pub mod ast;
 mod directives;
 mod lexer;
 mod parser;
+pub use parser::PRELUDE_CALLS;
 
 use crate::diagnostics::Diagnostic;
 use std::collections::BTreeMap;

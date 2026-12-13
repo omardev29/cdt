@@ -1,6 +1,6 @@
 use crate::{
     diagnostics::Position,
-    ir::{Number, Operator, Type},
+    ir::{Number, Operator, RangeMember, RangeSearch, Type},
 };
 
 #[derive(Debug)]
@@ -30,7 +30,8 @@ pub struct Statement {
 pub enum StatementKind {
     Bind {
         name: String,
-        declared: Type,
+        name_position: Position,
+        declared: Option<Type>,
         mutable: bool,
         static_value: bool,
         value: Expression,
@@ -54,9 +55,10 @@ pub enum StatementKind {
     },
     For {
         name: String,
-        declared: Type,
-        start: Expression,
-        end: Expression,
+        name_position: Position,
+        declared: Option<Type>,
+        iterable: Expression,
+        end: Option<Expression>,
         body: Vec<Statement>,
     },
     Return(Option<Expression>),
@@ -79,7 +81,7 @@ pub enum ExpressionKind {
     Name(String),
     Unary(Operator, Box<Expression>),
     Binary(Box<Expression>, Operator, Box<Expression>),
-    Call(String, Box<Expression>),
+    Call(String, Vec<Expression>),
     Select {
         condition: Box<Expression>,
         yes: Box<Expression>,
@@ -91,4 +93,9 @@ pub enum ExpressionKind {
         checked: bool,
     },
     Propagate(Box<Expression>),
+    Range(Vec<Expression>),
+    RangeMember(Box<Expression>, RangeMember),
+    RangeIndex(Box<Expression>, Box<Expression>),
+    RangeSlice(Box<Expression>, [Option<Box<Expression>>; 3]),
+    RangeSearch(Box<Expression>, RangeSearch, Box<Expression>),
 }

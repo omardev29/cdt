@@ -84,7 +84,12 @@ impl<'a> Evaluator<'a> {
                 };
                 cast(self.evaluate(value)?, *target)?
             }
-            Kind::Convert { checked: true, .. } => return None,
+            Kind::Convert { checked: true, .. }
+            | Kind::Range(..)
+            | Kind::RangeMember(..)
+            | Kind::RangeIndex(..)
+            | Kind::RangeSlice(..)
+            | Kind::RangeSearch(..) => return None,
         };
         if let Integer(value) = result
             && !expression.ty.number()?.holds(value)

@@ -1,12 +1,16 @@
 use crate::{
     diagnostics::Diagnostic,
-    ir::{Number, Operator, Type},
+    ir::{Number, Operator, RangeMember, Type},
 };
 
 use super::{
     ast::{Expression, ExpressionKind, Program, Statement, StatementKind},
     lexer::{Kind, Token},
 };
+
+mod range;
+
+pub const PRELUDE_CALLS: [&str; 5] = ["print", "println", "convert", "range", "len"];
 
 pub fn parse_recovering(tokens: Vec<Token>, script: bool) -> Result<Program, Vec<Diagnostic>> {
     let mut parser = Parser::new(tokens);
@@ -49,9 +53,16 @@ impl Parser {
         } else {
             while matches!(
                 self.peek().kind,
-                Kind::Const | Kind::Constexpr | Kind::Inline
+                Kind::Const | Kind::Constexpr | Kind::Inline | Kind::Auto
             ) {
-                globals.push(self.simple_statement()?);
+                let declaration = self.simple_statement()?;
+                if matches!(declaration.kind, StatementKind::Bind { declared: None, .. }) {
+                    return Err(Diagnostic::new(
+                        declaration.position,
+                        "'auto' declares local variables. Use it inside a function or script.",
+                    ));
+                }
+                globals.push(declaration);
                 self.expect(Kind::Newline, "expected a newline after module constant")?;
             }
             self.expect(
@@ -98,7 +109,19 @@ impl Parser {
         if self.take_if(&kind) {
             Ok(())
         } else {
-            Err(Diagnostic::new(self.peek().position, message))
+            let token = self.peek();
+            let error = Diagnostic::new(token.position, message);
+            let keyword = match kind {
+                Kind::Func => "func",
+                Kind::In => "in",
+                Kind::Else => "else",
+                _ => return Err(error),
+            };
+            if let Kind::Identifier(name) = &token.kind {
+                Err(error.suggest(name, [keyword]))
+            } else {
+                Err(error)
+            }
         }
     }
 
@@ -124,11 +147,19 @@ impl Parser {
         match self.name()?.as_str() {
             "bool" => Ok(Type::Bool),
             "str" => Ok(Type::Str),
+            "Range" => Ok(Type::Range),
             "void" => Ok(Type::Void),
             name => Number::from_name(name).map(Type::Number).ok_or_else(|| {
                 Diagnostic::new(
                     position,
                     format!("type '{name}' is not supported in this release of cdt"),
+                )
+                .suggest(
+                    name,
+                    [
+                        "bool", "str", "Range", "void", "int", "float", "i8", "i16", "i32", "i64",
+                        "u8", "u16", "u32", "u64", "f32", "f64",
+                    ],
                 )
             }),
         }
@@ -148,15 +179,29 @@ impl Parser {
         while &self.peek().kind != end && self.peek().kind != Kind::End {
             if let Err(error) = self.statement_line(&mut statements) {
                 self.errors.push(error);
-                while !matches!(self.peek().kind, Kind::Newline | Kind::Dedent | Kind::End) {
-                    self.tokens.next();
-                }
-                if &self.peek().kind != end && self.peek().kind != Kind::End {
-                    self.tokens.next();
-                }
+                self.recover_statement(end);
             }
         }
         statements
+    }
+
+    fn recover_statement(&mut self, end: &Kind) {
+        while !matches!(self.peek().kind, Kind::Newline | Kind::Dedent | Kind::End) {
+            self.tokens.next();
+        }
+        if &self.peek().kind != end && self.peek().kind != Kind::End {
+            self.tokens.next();
+        }
+        if self.take_if(&Kind::Indent) {
+            let mut depth = 1;
+            while depth != 0 && self.peek().kind != Kind::End {
+                match self.tokens.next().unwrap().kind {
+                    Kind::Indent => depth += 1,
+                    Kind::Dedent => depth -= 1,
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn statement_line(&mut self, statements: &mut Vec<Statement>) -> Result<(), Diagnostic> {
@@ -178,20 +223,25 @@ impl Parser {
                 body: self.block()?,
             }
         } else if self.take_if(&Kind::For) {
+            let name_position = self.peek().position;
             let name = self.name()?;
-            self.expect(
-                Kind::Colon,
-                "expected a type annotation for the loop binding",
-            )?;
-            let declared = self.type_name()?;
+            let declared = if self.take_if(&Kind::Colon) {
+                Some(self.type_name()?)
+            } else {
+                None
+            };
             self.expect(Kind::In, "expected 'in' after loop binding")?;
-            let start = self.expression(0)?;
-            self.expect(Kind::Range, "expected '..' in the loop range")?;
-            let end = self.expression(0)?;
+            let iterable = self.expression(0)?;
+            let end = if self.take_if(&Kind::Range) {
+                Some(self.expression(0)?)
+            } else {
+                None
+            };
             StatementKind::For {
                 name,
+                name_position,
                 declared,
-                start,
+                iterable,
                 end,
                 body: self.block()?,
             }
@@ -215,18 +265,34 @@ impl Parser {
     fn simple_statement(&mut self) -> Result<Statement, Diagnostic> {
         let position = self.peek().position;
         let inline = self.take_if(&Kind::Inline);
-        let mutable = self.take_if(&Kind::Var);
-        let static_value = self.take_if(&Kind::Constexpr);
+        let inferred = self.take_if(&Kind::Auto);
+        let mutable = inferred || self.take_if(&Kind::Var);
+        let static_value = !mutable && self.take_if(&Kind::Constexpr);
         let kind = if mutable || static_value || self.take_if(&Kind::Const) {
+            let name_position = self.peek().position;
             let name = self.name()?;
-            self.expect(
-                Kind::Colon,
-                "expected a type annotation after the binding name",
-            )?;
-            let declared = self.type_name()?;
+            let declared = if inferred {
+                if self.peek().kind == Kind::Colon {
+                    return Err(Diagnostic::new(
+                        self.peek().position,
+                        "'auto' infers its type from the initializer",
+                    )
+                    .with_help(
+                        "remove the type annotation or use 'var' to write the type explicitly",
+                    ));
+                }
+                None
+            } else {
+                self.expect(
+                    Kind::Colon,
+                    "expected a type annotation after the binding name",
+                )?;
+                Some(self.type_name()?)
+            };
             self.expect(Kind::Assign, "expected '=' and an initializer")?;
             StatementKind::Bind {
                 name,
+                name_position,
                 declared,
                 mutable,
                 static_value,
@@ -278,7 +344,7 @@ impl Parser {
                         kind: ExpressionKind::Binary(left, operator, right),
                     },
                 }
-            } else if name == "convert" {
+            } else if matches!(name.as_str(), "convert" | "range" | "len") {
                 let value = self.call(name, position)?;
                 let value = self.postfix(value, 0)?;
                 StatementKind::Discard(value)
@@ -287,10 +353,32 @@ impl Parser {
                     "print" => false,
                     "println" => true,
                     _ => {
-                        return Err(Diagnostic::new(
+                        let error = Diagnostic::new(
                             position,
                             format!("unsupported statement or call '{name}'"),
-                        ));
+                        );
+                        return Err(if self.peek().kind == Kind::LeftParen {
+                            error.suggest(&name, PRELUDE_CALLS)
+                        } else {
+                            error.suggest(
+                                &name,
+                                [
+                                    "auto",
+                                    "var",
+                                    "const",
+                                    "constexpr",
+                                    "inline",
+                                    "return",
+                                    "while",
+                                    "for",
+                                    "if",
+                                    "elif",
+                                    "else",
+                                    "break",
+                                    "continue",
+                                ],
+                            )
+                        });
                     }
                 };
                 self.expect(Kind::LeftParen, "expected '(' after output function")?;
@@ -352,8 +440,11 @@ impl Parser {
         let mut compared = false;
         loop {
             left = self.postfix(left, minimum)?;
-            let Kind::Operator(op) = self.peek().kind else {
-                break;
+            let op = match self.peek().kind {
+                Kind::Operator(Operator::Not) => Operator::NotIn,
+                Kind::Operator(op) => op,
+                Kind::In => Operator::In,
+                _ => break,
             };
             let Some(binding) = Self::precedence(op) else {
                 break;
@@ -362,6 +453,9 @@ impl Parser {
                 break;
             }
             let operator = self.tokens.next().unwrap();
+            if op == Operator::NotIn {
+                self.expect(Kind::In, "expected 'in' after infix 'not'")?;
+            }
             if op.is_comparison() && compared {
                 return Err(Diagnostic::new(
                     operator.position,
@@ -398,23 +492,60 @@ impl Parser {
         position: crate::diagnostics::Position,
     ) -> Result<Expression, Diagnostic> {
         self.expect(Kind::LeftParen, "expected '(' after call name")?;
-        let value = Box::new(self.expression(0)?);
-        let kind = if name == "convert" {
-            self.expect(
-                Kind::Comma,
-                "expected a target type after the conversion value",
-            )?;
-            let target = self.numeric_type()?;
-            ExpressionKind::Convert {
-                value,
-                target,
-                checked: true,
+        let kind = match name.as_str() {
+            "convert" => {
+                let value = Box::new(self.expression(0)?);
+                self.expect(
+                    Kind::Comma,
+                    "expected a target type after the conversion value",
+                )?;
+                let target = self.numeric_type()?;
+                self.expect(Kind::RightParen, "expected ')' after call arguments")?;
+                ExpressionKind::Convert {
+                    value,
+                    target,
+                    checked: true,
+                }
             }
-        } else {
-            ExpressionKind::Call(name, value)
+            "len" => {
+                let value = Box::new(self.expression(0)?);
+                self.expect(Kind::RightParen, "expected ')' after call arguments")?;
+                ExpressionKind::RangeMember(value, RangeMember::Length)
+            }
+            _ => {
+                let arguments = self.call_arguments()?;
+                if name == "range" {
+                    if arguments.is_empty() {
+                        return Err(Diagnostic::new(
+                            position,
+                            "range() takes at least one argument",
+                        ));
+                    }
+                    if let Some(extra) = arguments.get(3) {
+                        return Err(Diagnostic::new(
+                            extra.position,
+                            "range() takes one, two, or three arguments",
+                        ));
+                    }
+                    ExpressionKind::Range(arguments)
+                } else {
+                    ExpressionKind::Call(name, arguments)
+                }
+            }
         };
-        self.expect(Kind::RightParen, "expected ')' after call arguments")?;
         Ok(Expression { position, kind })
+    }
+
+    fn call_arguments(&mut self) -> Result<Vec<Expression>, Diagnostic> {
+        let mut arguments = Vec::new();
+        while !self.take_if(&Kind::RightParen) {
+            arguments.push(self.expression(0)?);
+            if !self.take_if(&Kind::Comma) {
+                self.expect(Kind::RightParen, "expected ',' or ')' after call argument")?;
+                break;
+            }
+        }
+        Ok(arguments)
     }
 
     fn numeric_type(&mut self) -> Result<Number, Diagnostic> {
@@ -427,7 +558,11 @@ impl Parser {
     fn postfix(&mut self, mut value: Expression, minimum: u8) -> Result<Expression, Diagnostic> {
         loop {
             let position = self.peek().position;
-            if minimum <= 15 && self.take_if(&Kind::Question) {
+            if self.take_if(&Kind::LeftBracket) {
+                value = self.range_subscript(value, position)?;
+            } else if self.take_if(&Kind::Dot) {
+                value = self.range_member(value)?;
+            } else if minimum <= 15 && self.take_if(&Kind::Question) {
                 value = Expression {
                     position,
                     kind: ExpressionKind::Propagate(Box::new(value)),
@@ -458,7 +593,9 @@ impl Parser {
             | Operator::Less
             | Operator::LessEqual
             | Operator::Greater
-            | Operator::GreaterEqual => 5,
+            | Operator::GreaterEqual
+            | Operator::In
+            | Operator::NotIn => 5,
             Operator::BitOr => 6,
             Operator::BitXor => 7,
             Operator::BitAnd => 8,

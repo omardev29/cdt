@@ -120,6 +120,7 @@ pub enum Type {
     Number(Number),
     Bool,
     Str,
+    Range,
     Void,
     Conversion(Number),
 }
@@ -141,6 +142,7 @@ impl fmt::Display for Type {
             Self::Number(number) => number.fmt(out),
             Self::Bool => out.write_str("bool"),
             Self::Str => out.write_str("str"),
+            Self::Range => out.write_str("Range"),
             Self::Void => out.write_str("void"),
             Self::Conversion(number) => write!(out, "Result[{number}, ConversionError]"),
         }
@@ -161,6 +163,8 @@ pub enum Operator {
     LessEqual,
     Greater,
     GreaterEqual,
+    In,
+    NotIn,
     And,
     Or,
     Nor,
@@ -185,6 +189,8 @@ impl Operator {
                 | Self::LessEqual
                 | Self::Greater
                 | Self::GreaterEqual
+                | Self::In
+                | Self::NotIn
         )
     }
 

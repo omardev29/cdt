@@ -11,6 +11,7 @@ pub enum Kind {
     Text(String),
     Func,
     Var,
+    Auto,
     Const,
     Constexpr,
     Inline,
@@ -29,6 +30,9 @@ pub enum Kind {
     Operator(Operator),
     LeftParen,
     RightParen,
+    LeftBracket,
+    RightBracket,
+    Dot,
     Colon,
     Semicolon,
     Assign,
@@ -70,8 +74,10 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
         let continued = parentheses != 0;
         for token in &line_tokens {
             match token.kind {
-                Kind::LeftParen => parentheses += 1,
-                Kind::RightParen => parentheses = parentheses.saturating_sub(1),
+                Kind::LeftParen | Kind::LeftBracket => parentheses += 1,
+                Kind::RightParen | Kind::RightBracket => {
+                    parentheses = parentheses.saturating_sub(1)
+                }
                 _ => {}
             }
         }
@@ -237,6 +243,7 @@ fn identifier(text: &str) -> Kind {
     match text {
         "func" => Kind::Func,
         "var" => Kind::Var,
+        "auto" => Kind::Auto,
         "const" => Kind::Const,
         "constexpr" => Kind::Constexpr,
         "inline" => Kind::Inline,
@@ -394,6 +401,9 @@ fn punctuation(text: &str) -> Option<(Kind, usize)> {
     let kind = match text.as_bytes()[0] {
         b'(' => Kind::LeftParen,
         b')' => Kind::RightParen,
+        b'[' => Kind::LeftBracket,
+        b']' => Kind::RightBracket,
+        b'.' => Kind::Dot,
         b':' => Kind::Colon,
         b';' => Kind::Semicolon,
         b',' => Kind::Comma,

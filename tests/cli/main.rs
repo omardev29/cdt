@@ -203,3 +203,5 @@ fn checks_numeric_types_and_constant_requirements_before_rust_emission() {
         assert!(!case.path("rust").exists());
     }
 }
+
+mod diagnostics;

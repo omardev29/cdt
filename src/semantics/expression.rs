@@ -1,6 +1,6 @@
 use crate::{
     diagnostics::{Diagnostic, Position},
-    ir::{Expression, ExpressionKind as Kind, Literal, Number, Operator, Type},
+    ir::{Expression, ExpressionKind as Kind, Literal, Number, Operator, RangeMember, Type},
     syntax::ast::{Expression as Source, ExpressionKind as Syntax},
 };
 
@@ -46,8 +46,77 @@ impl Checker<'_> {
                 self.binary(position, *operator, left, right, context, guaranteed)?
             }
             Syntax::Call(name, argument) => {
-                let argument = self.expression(argument, None, guaranteed)?;
                 self.expand(name, argument, position, guaranteed, context)?
+            }
+            Syntax::Range(arguments) => {
+                self.require_prelude("range", position)?;
+                let arguments = arguments
+                    .iter()
+                    .map(|arg| self.expect(arg, Type::INT, guaranteed))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if guaranteed
+                    && let [_, _, step] = arguments.as_slice()
+                    && constants::integer(step) == Some(0)
+                {
+                    return Err(Diagnostic::new(
+                        step.position,
+                        "range() step cannot be zero",
+                    ));
+                }
+                Expression::new(position, Type::Range, Kind::Range(arguments))
+            }
+            Syntax::RangeMember(value, member) => {
+                if matches!(member, RangeMember::Length) {
+                    self.require_prelude("len", position)?;
+                }
+                let value = self.expect(value, Type::Range, guaranteed)?;
+                Expression::new(
+                    position,
+                    Type::INT,
+                    Kind::RangeMember(Box::new(value), *member),
+                )
+            }
+            Syntax::RangeIndex(value, index) => {
+                let value = self.expect(value, Type::Range, guaranteed)?;
+                let index = self.expect(index, Type::INT, guaranteed)?;
+                Expression::new(
+                    position,
+                    Type::INT,
+                    Kind::RangeIndex(Box::new(value), Box::new(index)),
+                )
+            }
+            Syntax::RangeSlice(value, bounds) => {
+                let value = self.expect(value, Type::Range, guaranteed)?;
+                let [start, stop, step] = bounds.each_ref().map(Option::as_deref);
+                let mut lower = |bound: Option<&Source>| {
+                    bound
+                        .map(|bound| self.expect(bound, Type::INT, guaranteed).map(Box::new))
+                        .transpose()
+                };
+                let bounds = [lower(start)?, lower(stop)?, lower(step)?];
+                if guaranteed
+                    && let Some(step) = &bounds[2]
+                    && constants::integer(step) == Some(0)
+                {
+                    return Err(Diagnostic::new(
+                        step.position,
+                        "range slice step cannot be zero",
+                    ));
+                }
+                Expression::new(
+                    position,
+                    Type::Range,
+                    Kind::RangeSlice(Box::new(value), bounds),
+                )
+            }
+            Syntax::RangeSearch(value, method, argument) => {
+                let value = self.expect(value, Type::Range, guaranteed)?;
+                let argument = self.expect(argument, Type::INT, guaranteed)?;
+                Expression::new(
+                    position,
+                    Type::INT,
+                    Kind::RangeSearch(Box::new(value), *method, Box::new(argument)),
+                )
             }
             Syntax::Select { condition, yes, no } => {
                 let condition = self.expect(condition, Type::Bool, guaranteed)?;
@@ -120,9 +189,24 @@ impl Checker<'_> {
         Ok(expression)
     }
 
+    fn require_prelude(&self, name: &str, position: Position) -> Result<(), Diagnostic> {
+        if self.lookup(name).is_some() {
+            Err(Diagnostic::new(
+                position,
+                format!("binding '{name}' is not callable"),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
     fn hint(&self, source: &Source) -> Option<Type> {
         match &source.kind {
             Syntax::Name(name) => self.lookup(name).map(|binding| binding.declared),
+            Syntax::Range(_) | Syntax::RangeSlice(..) => Some(Type::Range),
+            Syntax::RangeMember(..) | Syntax::RangeIndex(..) | Syntax::RangeSearch(..) => {
+                Some(Type::INT)
+            }
             Syntax::Convert {
                 target,
                 checked: false,
@@ -193,6 +277,11 @@ impl Checker<'_> {
         guaranteed: bool,
     ) -> Result<Expression, Diagnostic> {
         use Operator::*;
+        if matches!(operator, In | NotIn) {
+            let left = self.expect(left, Type::INT, guaranteed)?;
+            let right = self.expect(right, Type::Range, guaranteed)?;
+            return Ok(binary(position, Type::Bool, operator, left, right));
+        }
         if is_logical(operator) {
             let left = self.expect(left, Type::Bool, guaranteed)?;
             let known = constants::boolean(&left);

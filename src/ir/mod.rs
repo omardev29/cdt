@@ -4,6 +4,20 @@ mod scalar;
 
 pub use scalar::{Number, Operator, Type};
 
+#[derive(Clone, Copy, Debug)]
+pub enum RangeMember {
+    Start,
+    Stop,
+    Step,
+    Length,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum RangeSearch {
+    Count,
+    Index,
+}
+
 use crate::diagnostics::Position;
 
 pub struct Program {
@@ -42,8 +56,8 @@ pub enum StatementKind {
     },
     For {
         symbol: String,
-        start: Expression,
-        end: Expression,
+        iterable: Expression,
+        end: Option<Expression>,
         body: Vec<Statement>,
     },
     Return(Option<Expression>),
@@ -88,6 +102,11 @@ pub enum ExpressionKind {
         checked: bool,
     },
     Propagate(Box<Expression>),
+    Range(Vec<Expression>),
+    RangeMember(Box<Expression>, RangeMember),
+    RangeIndex(Box<Expression>, Box<Expression>),
+    RangeSlice(Box<Expression>, [Option<Box<Expression>>; 3]),
+    RangeSearch(Box<Expression>, RangeSearch, Box<Expression>),
 }
 
 impl Expression {

@@ -1,4 +1,6 @@
-use crate::ir::{Expression, ExpressionKind, Literal, Number, Operator, Type};
+use crate::ir::{
+    Expression, ExpressionKind, Literal, Number, Operator, RangeMember, RangeSearch, Type,
+};
 
 use super::Emitter;
 
@@ -9,6 +11,63 @@ impl Emitter {
             ExpressionKind::Load(name) => format!("v_{name}"),
             ExpressionKind::Unary(operator, operand) => self.unary(*operator, operand),
             ExpressionKind::Binary(left, operator, right) => self.binary(left, *operator, right),
+            ExpressionKind::Range(arguments) => {
+                let arguments: Vec<_> = arguments.iter().map(|arg| self.expression(arg)).collect();
+                let (start, stop, step) = match arguments.as_slice() {
+                    [stop] => ("0", stop.as_str(), "1"),
+                    [start, stop] => (start.as_str(), stop.as_str(), "1"),
+                    [start, stop, step] => (start.as_str(), stop.as_str(), step.as_str()),
+                    _ => unreachable!("checked range arity"),
+                };
+                self.fatal = true;
+                format!(
+                    "cdelta_std::range::Range::new({start}, {stop}, {step}).unwrap_or_else(|| cdt_fatal(\"range() step cannot be zero\"))"
+                )
+            }
+            ExpressionKind::RangeMember(value, member) => {
+                let value = self.expression(value);
+                let member = match member {
+                    RangeMember::Start => "start",
+                    RangeMember::Stop => "stop",
+                    RangeMember::Step => "step",
+                    RangeMember::Length => {
+                        self.fatal = true;
+                        return format!(
+                            "i64::try_from(({value}).len()).unwrap_or_else(|_| cdt_fatal(\"range length does not fit in int\"))"
+                        );
+                    }
+                };
+                format!("({value}).{member}()")
+            }
+            ExpressionKind::RangeIndex(value, index) => {
+                let value = self.expression(value);
+                let index = self.expression(index);
+                self.checked(&value, "get", &index, "range index is out of bounds")
+            }
+            ExpressionKind::RangeSlice(value, bounds) => {
+                let value = self.expression(value);
+                let [start, stop, step] = bounds.each_ref().map(|bound| match bound {
+                    Some(bound) => format!("Some({})", self.expression(bound)),
+                    None => "None".into(),
+                });
+                self.fatal = true;
+                format!(
+                    "({value}).slice({start}, {stop}, {step}).unwrap_or_else(|error| cdt_fatal(error.message()))"
+                )
+            }
+            ExpressionKind::RangeSearch(value, method, argument) => {
+                let value = self.expression(value);
+                let argument = self.expression(argument);
+                match method {
+                    RangeSearch::Count => format!("i64::from(({value}).contains({argument}))"),
+                    RangeSearch::Index => {
+                        self.fatal = true;
+                        format!(
+                            "i64::try_from(({value}).index({argument}).unwrap_or_else(|| cdt_fatal(\"value is not in the range\"))).unwrap_or_else(|_| cdt_fatal(\"range index does not fit in int\"))"
+                        )
+                    }
+                }
+            }
             ExpressionKind::Scoped {
                 temporary,
                 argument,
@@ -70,6 +129,12 @@ impl Emitter {
         let float = number.is_some_and(Number::floating);
 
         let symbol = match operator {
+            In | NotIn => {
+                let negate = if operator == NotIn { "!" } else { "" };
+                return format!(
+                    "{{ let cdt_item = {left}; {negate}({right}).contains(cdt_item) }}"
+                );
+            }
             Equal | Xnor => "==",
             NotEqual | Xor => "!=",
             Less => "<",

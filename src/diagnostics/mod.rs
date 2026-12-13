@@ -1,15 +1,44 @@
 use std::{fmt, path::Path};
 
-#[derive(Clone, Copy, Debug)]
+mod spelling;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Position {
     pub line: usize,
     pub column: usize,
+}
+
+pub fn render_errors(errors: &[Diagnostic], path: &Path, source: &str) -> String {
+    use fmt::Write as _;
+    use std::collections::HashSet;
+    const LIMIT: usize = 5;
+    let mut seen = HashSet::new();
+    let mut output = String::new();
+    for error in errors {
+        if seen.insert((error.position, error.message.as_str())) && seen.len() <= LIMIT {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(&error.render(path, source));
+        }
+    }
+    if seen.len() > LIMIT {
+        write!(
+            output,
+            "\n  = note: {} more errors. Fix these first and run cdt again.",
+            seen.len() - LIMIT
+        )
+        .unwrap();
+    }
+    output
 }
 
 #[derive(Debug)]
 pub struct Diagnostic {
     pub position: Position,
     pub message: String,
+    help: Option<String>,
+    notes: Vec<(Position, String)>,
 }
 
 impl Diagnostic {
@@ -17,20 +46,69 @@ impl Diagnostic {
         Self {
             position,
             message: message.into(),
+            help: None,
+            notes: Vec::new(),
         }
     }
 
+    pub fn suggest<'a>(
+        mut self,
+        name: &str,
+        candidates: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        if let Some(candidate) = spelling::closest(name, candidates) {
+            self.help = Some(format!("did you mean '{candidate}'?"));
+        }
+        self
+    }
+
+    pub fn with_note(mut self, position: Position, message: impl Into<String>) -> Self {
+        self.notes.push((position, message.into()));
+        self
+    }
+
+    pub fn with_help(mut self, message: impl Into<String>) -> Self {
+        self.help = Some(message.into());
+        self
+    }
+
     pub fn render(&self, path: &Path, source: &str) -> String {
-        let start = format!("{}:{self}", path.display());
-        let Some(line) = source.lines().nth(self.position.line - 1) else {
-            return start;
-        };
-        let prefix: String = line
-            .char_indices()
-            .take_while(|(offset, _)| *offset < self.position.column - 1)
-            .map(|(_, ch)| if ch == '\t' { '\t' } else { ' ' })
-            .collect();
-        format!("{start}\n  | {line}\n  | {prefix}^")
+        use fmt::Write as _;
+        let mut output = format!("{}:{self}", path.display());
+        if let Some(line) = source.lines().nth(self.position.line - 1) {
+            let column = self.position.column - 1;
+            let prefix: String = line
+                .char_indices()
+                .take_while(|(offset, _)| *offset < column)
+                .map(|(_, ch)| if ch == '\t' { '\t' } else { ' ' })
+                .collect();
+            let rest = line.get(column..).unwrap_or_default();
+            let width = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .count()
+                .max(1);
+            write!(
+                output,
+                "\n  | {line}\n  | {prefix}^{}",
+                "~".repeat(width - 1)
+            )
+            .unwrap();
+        }
+        for (position, note) in &self.notes {
+            write!(
+                output,
+                "\n  = note: {}:{}:{}: {note}",
+                path.display(),
+                position.line,
+                position.column
+            )
+            .unwrap();
+        }
+        if let Some(help) = &self.help {
+            write!(output, "\n  = help: {help}").unwrap();
+        }
+        output
     }
 }
 

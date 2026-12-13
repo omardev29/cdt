@@ -33,9 +33,17 @@ if height > 0 and width > 0:
 	println(height * width)
 ```
 
+### Diagnostics for people
+
+C∆ is designed for people and the mistakes they make. A conforming implementation must explain each primary error in terms of C∆ and state why the input is invalid. When an error has a source location, it must identify the file, line, and column, show the smallest useful source span, and point to related locations when they explain the failure. For example, an out-of-scope use points to the use and, when identifiable, the declaration whose scope ended.
+
+When the context supports a likely correction, the implementation must offer a specific suggestion such as “did you mean `println`?” This includes misspelled keywords, standard library calls, and names visible in the relevant scope. The suggestion must respect name resolution and suppress guesses when several plausible fixes compete. Diagnostic recovery must prioritize independent primary errors, suppress duplicates and cascades, and summarize additional errors when displaying all of them would bury the useful ones. Toolchain and internal failures should explain the failing boundary in plain language. Provide a readable trace when it is needed to diagnose the failure, with original C∆ locations whenever a source map can recover them. The exact wording and presentation may vary by implementation.
+
 ## 3. Declarations and control
 
 `var name: Type = expression` introduces a mutable binding. The type and initializer are required for local variables. The initializer runs before the binding is in scope. Blocks introduce lexical scopes. Repeating a binding in the same scope is invalid, and an inner local may shadow an outer name. Reads require an initialized and available value on every reachable path. Assignment preserves the declared type. Fields follow their class construction and property rules.
+
+`auto name = expression` introduces a mutable local whose static type is the type of its initializer. The initializer is required, is checked without an expected type from the declaration, and runs once before the name enters scope. Numeric literals still follow contextual typing within the initializer and otherwise use their normal defaults. Once inferred, the type is fixed and assignment follows the same rules as `var`. Use `auto` when the initializer makes the type clear, as in `auto tally = Score.new()`. Use `var tally: Score = …` when the annotation supplies a useful type, for example to select a narrower numeric width. Fields, parameters, and exported declarations keep their explicit types.
 
 `const name: Type = expression` declares an immutable binding. Its initializer may depend on runtime data and evaluates once when control reaches the declaration. A module-level binding initializes once according to package initialization dependencies. Observable effects and failures are preserved. An optimizer may fold a proven initializer and inline its reads when profitable.
 
@@ -45,7 +53,7 @@ if height > 0 and width > 0:
 
 The evaluator uses target semantics. It supports pure deterministic calculations, local mutation without external effects, calls to other `constexpr` functions, and built-in operations designated for static evaluation. I/O, clocks, randomness, FFI, and external mutable state are outside that evaluation. A `constexpr` method must resolve statically and cannot change the evaluation phase of a method it overrides. An ordinary `const` is a valid static input only when its initializer can itself be evaluated under these rules, without an optional optimization pass. Dynamic inputs, invalid operations, an escaping propagated error, and exceeded evaluation limits produce a diagnostic at the required use. An `Err` returned as data can be a valid static result. Other contexts that require constant expressions, including fixed array lengths and default arguments, retain that requirement.
 
-`inline` is an optimization hint. On a function it favors inlining its calls; on a `var`, `const`, or `constexpr` declaration it favors integrating uses or eliminating storage when that preserves behavior. The implementation preserves the number and order of effectful evaluations, mutation, identity, borrowing, and destruction. It may ignore the hint and may apply the same optimizations to unmarked declarations. A field or a concrete method can carry `inline`. In a combination of modifiers, `inline` precedes `constexpr` and `export` comes first.
+`inline` is an optimization hint. On a function it favors inlining its calls; on a `var`, `auto`, `const`, or `constexpr` declaration it favors integrating uses or eliminating storage when that preserves behavior. The implementation preserves the number and order of effectful evaluations, mutation, identity, borrowing, and destruction. It may ignore the hint and may apply the same optimizations to unmarked declarations. A field or a concrete method can carry `inline`. In a combination of modifiers, `inline` precedes `constexpr` and `export` comes first.
 
 ```cdelta
 constexpr func square(n: int) -> int:
@@ -105,7 +113,7 @@ var measurement: float = scale(2.5)
 | 9 | `^` |
 | 10 | `\|` |
 | 11 | `..` |
-| 12 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `in` |
+| 12 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in` |
 | 13 | `not` |
 | 14 | `and` |
 | 15 | `xor`, `xnor` |
@@ -184,7 +192,17 @@ Generics are statically checked and specialized. `T: Numeric` allows same-type `
 
 ## 7. Iteration, matching, errors, and classes
 
-`a..b` includes `a` and excludes `b`; both bounds are evaluated once. A range is empty when its lower bound is greater than or equal to its upper bound. An iteration binding has an explicit type, as in `for i: int in 0..10:`. Iterating a slice can borrow its elements.
+`a..b` includes `a` and excludes `b`. Both bounds are evaluated once. This ascending range is empty when its lower bound is greater than or equal to its upper bound. Its iteration binding has an explicit type, as in `for i: int in 0..10:`. Iterating a slice can borrow its elements.
+
+The prelude function `range(stop)`, `range(start, stop)`, or `range(start, stop, step)` returns a reusable, immutable `Range` of `int` values. Like Python, it defaults to start `0` and step `1`. Its stop is exclusive in either direction. A positive step yields values strictly below stop, and a negative step yields values strictly above stop. A direction mismatch or equal start and stop gives an empty range. Arguments are positional `int` values, evaluated once in written order. A zero step is a fatal error when evaluated. An implementation may diagnose a provably unavoidable zero step during checking. The fixed-width `int` domain applies to inputs and yielded values, and crossing a boundary while advancing terminates iteration without wrapping.
+
+`for i in range(5):` iterates from `0` to `4` and infers the immutable binding `i: int`. The same rule applies to any expression of type `Range`, and an explicit `i: int` is also valid. The iterable is evaluated once per loop entry. Other iteration binding and pattern annotations follow their existing rules.
+
+```cdelta
+auto countdown = range(5, 0, -2)
+for i in countdown:
+	println(i) // Prints 5, 3, 1 on separate lines.
+```
 
 `match` evaluates its subject once and tests cases in source order. Patterns include literals, tuples, enum variants, annotated bindings, and `_`. Bindings are local to the case. Matching must be exhaustive. A guarded case contributes only partial coverage. During the guard, copyable values can be copied and owned payloads can be borrowed for reading. A guard may not consume the payload or mutate it through an alias. Moves occur only when the guard succeeds. If the guard fails, later cases still see the original value. Enums are nominal, closed variant sets and can carry typed payloads. A qualified variant is both a constructor and a pattern.
 
@@ -239,7 +257,7 @@ import score
 using score.Score
 
 func main() -> void:
-	var tally: Score = Score.new()
+	auto tally = Score.new()
 	println(tally.value())
 ```
 
@@ -330,7 +348,7 @@ The library is linked according to use. Its names, results, effects, and ownersh
 
 | Module | Draft surface | Initial Rust implementation |
 | --- | --- | --- |
-| Prelude | `print`, `println`, `input`, `random`, primitive types, and `Option` and `Result` constructors | `std::io`, primitives, random adapter |
+| Prelude | `print`, `println`, `input`, `random`, `range`, `len` for `Range`, primitive types, and `Option` and `Result` constructors | `std::io`, primitives, compact integer ranges, random adapter |
 | `std.text` | `parse_int`, `parse_float`, `split`, `trim`, UTF-8 views, decimal formatting | `str`, `String`, `FromStr` |
 | `std.collections` | `Array`, `Slice`, `Dictionary`, and their iterators | `Vec`, slices, insertion-ordered map |
 | `std.math` | `abs`, `sqrt`, checked and wrapping operations, and total comparison | Primitive operations and specialized helpers |
@@ -366,6 +384,10 @@ When two providers implement a portable operation, both adapters preserve the sa
 `Path` preserves the target's native path representation, supports construction from text, and provides checked UTF-8 conversion. `read_text` returns `Result[String, FileError]` and distinguishes invalid UTF-8. `read_bytes` returns `Result[Array[u8], FileError]`. `open` returns an owned handle that closes when destroyed. `write_text` overwrites and can leave a partial write on failure after opening. Portable error categories can retain native detail. A future separate API may offer atomic replacement where supported.
 
 ### Collections
+
+`Range` stores its start, stop, and step in constant space and iterates without allocating elements. Its `.start`, `.stop`, and `.step` properties are read-only. `len(r)` returns its length as `int`. Indexing is zero based, with negative indices counted from the end. `r[start:stop:step]` returns another lazy range. Its arguments are optional, indices are clamped to the sequence bounds, and a negative step defaults to starting at the last element and stopping before the first. An omitted stop on a negative slice differs from an explicit `-1`, which is translated relative to the end. A zero slice step uses the same error rule as a zero constructor step. If a length, position, or resulting slice property cannot fit in `int`, accessing or computing it is fatal. An out-of-bounds index is fatal.
+
+`n in r` and `n not in r` test integer membership. `r.count(n)` returns `1` or `0`. `r.index(n)` returns the zero-based position or fails fatally when the value is absent. Two ranges are equal when they yield the same sequence, including all empty ranges and equivalent singletons. Membership, length, indexing, slicing, and equality use constant-space arithmetic.
 
 `Array[T]` stores contiguous elements. `len()` and checked element access take constant time. `push(value)` consumes an owned element in amortized constant time. `pop()` returns `Option[T]`. `reserve(n)` requests room for at least `n` more elements. Borrowed accesses constrain operations that can move elements. A fixed array stores its data inline and a slice borrows a contiguous region. A heterogeneous array can store an explicit enum or use `Array[Variant]`, which has dynamic packaging and checking costs.
 
@@ -425,11 +447,12 @@ simple        = variable | using_alias | expression | place assignment expressio
               | "break" | "continue" ;
 assignment    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**="
               | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
-variable      = [ "inline" ] ( "var" | "const" | "constexpr" ) name ":" type "=" expression ;
+variable      = [ "inline" ] ( ( "var" | "const" | "constexpr" ) name ":" type
+              | "auto" name ) "=" expression ;
 compound      = "if" expression ":" block
                 { "elif" expression ":" block } [ "else" ":" block ]
               | "while" expression ":" block
-              | "for" pattern "in" expression ":" block
+              | "for" ( pattern | name ) "in" expression ":" block
               | "try" ":" block ( typed_catch { typed_catch } [ catch_all ] | catch_all )
               | "match" expression ":" NL INDENT case { case } DEDENT ;
 typed_catch   = "catch" name ":" type ":" block ;

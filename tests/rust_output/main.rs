@@ -100,3 +100,29 @@ fn exposes_source_mapping_and_resolved_static_values() {
         + 1;
     assert!(map.lines().any(|line| line == format!("{statement}\t2\t1")));
 }
+
+#[test]
+fn emits_a_lazy_range_with_one_evaluation_per_argument() {
+    let mut inputs = Inputs::new("rust_range_export");
+    let start = inputs.next(20, 32);
+    let delta = inputs.next(2, 8);
+    let step = inputs.next(1, 3);
+    let case = Case::new(&format!(
+        "auto seq = range({start}, {start} - {delta}, -{step})\nfor i in seq[:]:\n\tprintln(i)\n"
+    ));
+    let export = case.cdt(&["--script", "-R", "-o", "rust", "program.cdt"]);
+    assert!(export.status.success(), "{}", stderr(&export));
+    let source = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
+    assert_eq!(source.matches("checked_sub").count(), 1);
+    assert!(source.contains("let mut v_seq_0: cdelta_std::range::Range"));
+    assert!(source.contains(".slice(None, None, None)"));
+    assert!(!source.contains("Vec"));
+    let run = cargo_project(&case.path("rust"));
+    assert!(run.status.success(), "{}", stderr(&run));
+    let expected = (start - delta + 1..=start)
+        .rev()
+        .step_by(step as usize)
+        .map(|value| format!("{value}\n"))
+        .collect::<String>();
+    assert_eq!(run.stdout, expected.as_bytes());
+}

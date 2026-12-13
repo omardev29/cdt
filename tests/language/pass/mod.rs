@@ -250,3 +250,5 @@ fn compares_text_by_content() {
 
 mod frontend;
 mod scalars;
+
+mod ranges;

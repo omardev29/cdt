@@ -51,6 +51,58 @@ impl SourceMap {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    pub fn summarize(&self, diagnostics: &str, source: &Path) -> String {
+        const LIMIT: usize = 3;
+        const FALLBACK_LINES: usize = 8;
+        let trace = self.remap(diagnostics, source);
+        let mut report = String::new();
+        let mut shown = 0;
+        let mut location = false;
+        for line in trace.lines() {
+            let trimmed = line.trim();
+            if (trimmed.starts_with("error:") || trimmed.starts_with("error["))
+                && !trimmed.starts_with("error: could not compile")
+            {
+                if shown == LIMIT {
+                    writeln!(report, "  = note: further backend errors omitted").unwrap();
+                    break;
+                }
+                writeln!(report, "{trimmed}").unwrap();
+                shown += 1;
+                location = false;
+            } else if shown > 0 && !location && trimmed.starts_with("-->") {
+                writeln!(report, "{line}").unwrap();
+                location = true;
+            } else if shown > 0 && trimmed == "Caused by:" {
+                if let Some(cause) = trace
+                    .lines()
+                    .skip_while(|line| line.trim() != "Caused by:")
+                    .skip(1)
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+                {
+                    writeln!(report, "  = cause: {cause}").unwrap();
+                }
+                break;
+            }
+        }
+        if report.is_empty() {
+            for line in trace
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .take(FALLBACK_LINES)
+            {
+                writeln!(report, "{line}").unwrap();
+            }
+        }
+        write!(
+            report,
+            "  = help: set CDT_BACKEND_TRACE=1 for the Cargo diagnostic trace"
+        )
+        .unwrap();
+        report
+    }
 }
 
 #[cfg(test)]
@@ -68,5 +120,22 @@ mod tests {
         assert!(result.contains("src/main.rs:5:4 (C∆ source demo.cdt:9:2)"));
         assert!(result.ends_with("  --> dependency/src/lib.rs:5:4"));
         assert!(mapping.serialize().ends_with("5\t9\t2\n"));
+    }
+
+    #[test]
+    fn summarizes_backend_errors_and_keeps_source_locations() {
+        let mut mapping = SourceMap::default();
+        mapping.record(5, Position { line: 9, column: 2 });
+        let result = mapping.summarize(
+            "warning: incidental\nerror[E0000]: first\n  --> src/main.rs:5:4\n  | verbose Rust snippet\nerror: second\nerror: third\nerror: fourth\nerror: could not compile",
+            Path::new("demo.cdt"),
+        );
+        assert!(result.contains("demo.cdt:9:2"));
+        assert!(result.contains("first"));
+        assert!(result.contains("third"));
+        assert!(result.contains("further backend errors omitted"));
+        assert!(!result.contains("fourth"));
+        assert!(!result.contains("verbose Rust snippet"));
+        assert!(!result.contains("incidental"));
     }
 }

@@ -9,7 +9,7 @@ use std::{
 use crate::{
     backend::rust,
     cli::{Mode, Options},
-    config, semantics, syntax,
+    config, diagnostics, semantics, syntax,
 };
 
 use scratch::Scratch;
@@ -20,13 +20,7 @@ pub fn compile(options: &Options) -> Result<(), String> {
     let flags = config::flags(options)?;
     let program = syntax::parse(&source, options.script, &flags)
         .and_then(|program| semantics::check(program).map_err(|error| vec![error]))
-        .map_err(|errors| {
-            errors
-                .iter()
-                .map(|error| error.render(&options.input, &source))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })?;
+        .map_err(|errors| diagnostics::render_errors(&errors, &options.input, &source))?;
     let rust = rust::emit(&program, options.verbose);
 
     if options.mode == Mode::Emit {

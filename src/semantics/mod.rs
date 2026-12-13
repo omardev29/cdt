@@ -20,6 +20,7 @@ pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
             .collect(),
         next_symbol: 0,
         loops: 0,
+        ended_bindings: HashMap::new(),
     };
     let (globals, _) = checker.statements(&program.globals, true)?;
     let (body, returns) = if program.script {
@@ -45,13 +46,14 @@ struct Binding {
     declared: Type,
     mutable: bool,
     symbol: String,
-    line: usize,
+    position: Position,
     constant: Option<Literal>,
 }
 
 struct Checker<'a> {
     result: Type,
     scopes: Vec<HashMap<String, Binding>>,
+    ended_bindings: HashMap<String, Position>,
     macros: HashMap<&'a str, &'a ast::Macro>,
     next_symbol: usize,
     loops: usize,
@@ -65,8 +67,18 @@ impl Checker<'_> {
     ) -> Result<(Vec<ir::Statement>, bool), Diagnostic> {
         self.scopes.push(HashMap::new());
         let result = self.statements(body, guaranteed);
-        self.scopes.pop();
+        self.end_scope();
         result
+    }
+
+    fn end_scope(&mut self) {
+        self.ended_bindings.extend(
+            self.scopes
+                .pop()
+                .unwrap()
+                .into_iter()
+                .map(|(name, binding)| (name, binding.position)),
+        );
     }
 
     fn statements(
@@ -97,9 +109,29 @@ impl Checker<'_> {
     }
 
     fn binding(&self, name: &str, position: Position) -> Result<Binding, Diagnostic> {
-        self.lookup(name)
-            .cloned()
-            .ok_or_else(|| Diagnostic::new(position, format!("unknown binding '{name}'")))
+        self.lookup(name).cloned().ok_or_else(|| {
+            if let Some(&declaration) = self
+                .ended_bindings
+                .get(name)
+                .filter(|declaration| declaration.line <= position.line)
+            {
+                Diagnostic::new(position, format!("binding '{name}' is out of scope"))
+                    .with_note(
+                        declaration,
+                        "declared in a block that is no longer visible here",
+                    )
+                    .with_help(
+                        "use the binding within its block or declare it in an enclosing scope",
+                    )
+            } else {
+                Diagnostic::new(position, format!("unknown binding '{name}'")).suggest(
+                    name,
+                    self.scopes
+                        .iter()
+                        .flat_map(|scope| scope.keys().map(String::as_str)),
+                )
+            }
+        })
     }
 
     fn bind(&mut self, name: &str, binding: Binding, position: Position) -> Result<(), Diagnostic> {
@@ -110,11 +142,12 @@ impl Checker<'_> {
             ));
         }
         let scope = self.scopes.last_mut().unwrap();
-        if scope.contains_key(name) {
+        if let Some(previous) = scope.get(name) {
             return Err(Diagnostic::new(
                 position,
-                format!("duplicate binding '{name}'"),
-            ));
+                format!("duplicate binding '{name}' in the same scope"),
+            )
+            .with_note(previous.position, "previous declaration"));
         }
         scope.insert(name.to_owned(), binding);
         Ok(())
@@ -132,15 +165,20 @@ impl Checker<'_> {
         let kind = match &statement.kind {
             Source::Bind {
                 name,
+                name_position,
                 declared,
                 mutable,
                 static_value,
                 value,
             } => {
-                if *declared == Type::Void {
+                if *declared == Some(Type::Void) {
                     return Err(Diagnostic::new(position, "bindings cannot have type void"));
                 }
-                let mut value = self.expect(value, *declared, guaranteed)?;
+                let mut value = if let Some(declared) = declared {
+                    self.expect(value, *declared, guaranteed)?
+                } else {
+                    self.expression(value, None, guaranteed)?
+                };
                 let constant = if *mutable {
                     None
                 } else {
@@ -159,13 +197,13 @@ impl Checker<'_> {
                 self.bind(
                     name,
                     Binding {
-                        declared: *declared,
+                        declared: value.ty,
                         mutable: *mutable,
                         symbol: symbol.clone(),
-                        line: position.line,
+                        position: *name_position,
                         constant,
                     },
-                    position,
+                    *name_position,
                 )?;
                 Lowered::Bind {
                     symbol,
@@ -240,39 +278,63 @@ impl Checker<'_> {
             }
             Source::For {
                 name,
+                name_position,
                 declared,
-                start,
+                iterable,
                 end,
                 body,
             } => {
-                if declared.number().is_none_or(|number| number.floating()) {
-                    return Err(Diagnostic::new(
-                        position,
-                        "range bindings require an integer type",
-                    ));
-                }
-                let start = self.expect(start, *declared, guaranteed)?;
-                let end = self.expect(end, *declared, guaranteed)?;
+                let (declared, iterable, end) = if let Some(end) = end {
+                    let declared = declared.ok_or_else(|| {
+                        Diagnostic::new(
+                            position,
+                            "expected a type annotation for a loop using '..'",
+                        )
+                    })?;
+                    if declared.number().is_none_or(|number| number.floating()) {
+                        return Err(Diagnostic::new(
+                            position,
+                            "range bindings require an integer type",
+                        ));
+                    }
+                    (
+                        declared,
+                        self.expect(iterable, declared, guaranteed)?,
+                        Some(self.expect(end, declared, guaranteed)?),
+                    )
+                } else {
+                    if declared.is_some_and(|ty| ty != Type::INT) {
+                        return Err(Diagnostic::new(
+                            position,
+                            "range() yields int, so its loop binding must be int",
+                        ));
+                    }
+                    (
+                        Type::INT,
+                        self.expect(iterable, Type::Range, guaranteed)?,
+                        None,
+                    )
+                };
                 let symbol = self.symbol(name);
                 self.scopes.push(HashMap::new());
                 self.bind(
                     name,
                     Binding {
-                        declared: *declared,
+                        declared,
                         mutable: false,
                         symbol: symbol.clone(),
-                        line: position.line,
+                        position: *name_position,
                         constant: None,
                     },
-                    position,
+                    *name_position,
                 )?;
                 self.loops += 1;
                 let (body, _) = self.statements(body, false)?;
                 self.loops -= 1;
-                self.scopes.pop();
+                self.end_scope();
                 Lowered::For {
                     symbol,
-                    start,
+                    iterable,
                     end,
                     body,
                 }
@@ -332,31 +394,63 @@ impl Checker<'_> {
         Ok(lowered)
     }
 
+    fn missing_macro(&self, name: &str, position: Position) -> Diagnostic {
+        Diagnostic::new(
+            position,
+            format!("no visible macro '{name}' or supported function with that name"),
+        )
+        .suggest(
+            name,
+            crate::syntax::PRELUDE_CALLS
+                .into_iter()
+                .filter(|candidate| self.lookup(candidate).is_none())
+                .chain(
+                    self.macros
+                        .values()
+                        .filter(|macro_def| macro_def.body.position.line < position.line)
+                        .map(|macro_def| macro_def.name.as_str()),
+                ),
+        )
+    }
+
     fn expand(
         &mut self,
         name: &str,
-        argument: Expression,
+        arguments: &[ast::Expression],
         position: Position,
         guaranteed: bool,
         context: Option<Type>,
     ) -> Result<Expression, Diagnostic> {
+        if self.lookup(name).is_some() {
+            return Err(Diagnostic::new(
+                position,
+                format!("binding '{name}' is not callable"),
+            ));
+        }
         let definition = self
             .macros
             .get(name)
             .copied()
             .filter(|definition| definition.body.position.line < position.line)
-            .ok_or_else(|| Diagnostic::new(position, format!("no visible macro '{name}'")))?;
+            .ok_or_else(|| self.missing_macro(name, position))?;
+        let [argument] = arguments else {
+            return Err(Diagnostic::new(
+                position,
+                format!("macro '{name}' takes exactly one argument"),
+            ));
+        };
+        let argument = self.expression(argument, None, guaranteed)?;
         let temporary = self.symbol("macro_argument");
         let visible = self.scopes[0]
             .iter()
-            .filter(|(_, binding)| binding.line < definition.body.position.line)
+            .filter(|(_, binding)| binding.position.line < definition.body.position.line)
             .map(|(name, binding)| (name.clone(), binding.clone()))
             .collect();
         let parameter = Binding {
             declared: argument.ty,
             mutable: false,
             symbol: temporary.clone(),
-            line: definition.body.position.line,
+            position: definition.body.position,
             constant: None,
         };
         let caller = std::mem::replace(
@@ -369,13 +463,7 @@ impl Checker<'_> {
         let result = self.expression(&definition.body, context, guaranteed);
         self.scopes = caller;
         let body = result.map_err(|error| {
-            Diagnostic::new(
-                position,
-                format!(
-                    "in expansion of '{name}' ({}:{}): {}",
-                    error.position.line, error.position.column, error.message
-                ),
-            )
+            error.with_note(position, format!("in expansion of '{name}' at this call"))
         })?;
         Ok(Expression::new(
             position,

@@ -85,6 +85,7 @@ fn rust_type(ty: Type) -> String {
         Type::Number(number) => number.rust().into(),
         Type::Bool => "bool".into(),
         Type::Str => "&str".into(),
+        Type::Range => "cdelta_std::range::Range".into(),
         Type::Conversion(number) => format!("Result<{}, &'static str>", number.rust()),
         Type::Void => unreachable!("void bindings are rejected"),
     }
@@ -171,16 +172,18 @@ impl Emitter {
             }
             StatementKind::For {
                 symbol,
-                start,
+                iterable,
                 end,
                 body,
             } => {
-                let start = self.expression(start);
-                let end = self.expression(end);
-                self.line(
-                    depth,
-                    format_args!("for v_{symbol} in ({start})..({end}) {{"),
-                );
+                let iterable = self.expression(iterable);
+                let iterable = if let Some(end) = end {
+                    let end = self.expression(end);
+                    format!("({iterable})..({end})")
+                } else {
+                    iterable
+                };
+                self.line(depth, format_args!("for v_{symbol} in {iterable} {{"));
                 self.block(body, depth + 1);
                 self.line(depth, "}");
             }

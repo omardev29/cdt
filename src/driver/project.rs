@@ -87,10 +87,14 @@ pub fn run_cargo(root: &Path, options: &Options, source_map: &SourceMap) -> Resu
         Ok(())
     } else {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        Err(format!(
-            "Rust backend failed ({}):\n{}",
-            result.status,
+        let report = if env::var("CDT_BACKEND_TRACE").as_deref() == Ok("1") {
             source_map.remap(stderr.trim_end(), &options.input)
+        } else {
+            source_map.summarize(stderr.trim_end(), &options.input)
+        };
+        Err(format!(
+            "Rust backend failed ({}):\n{report}",
+            result.status,
         ))
     }
 }

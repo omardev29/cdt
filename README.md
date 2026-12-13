@@ -24,7 +24,7 @@ cargo run --frozen --release -- -R -verbose-rust examples/hello.cdt -o hello-rus
 cargo run --frozen --manifest-path hello-rust/Cargo.toml
 ```
 
-The exported project includes a lockfile and a source copy of the console component from `cdelta-std`. Builds and tests require no registry access once the Rust toolchain is installed.
+The exported project includes a lockfile and a pinned source copy of `cdelta-std`. Builds and tests require no registry access once the Rust toolchain is installed.
 
 ## Features
 
@@ -33,6 +33,10 @@ The current subset supports a parameterless `main` returning `void` or an intege
 The frontend supports multiline parenthesized expressions, source diagnostics with recovery, `#if` branches, and hygienic one-parameter macros. Directives read Boolean flags from `[cfg]` in `cdt.toml` and from `--cfg NAME=true`.
 
 The semantic checker produces typed, backend-independent IR. The scalar subset includes signed and unsigned widths, `usize`, `float`, `f32`, numeric `as` and `convert(value, Type)?`, scalar `constexpr` bindings, bitwise operators, powers, and explicitly typed half-open ranges. Checked conversions can propagate to the executable entry point in this release. User-defined functions and general typed error handling are planned for 0.4. Rust exports include `source-map.tsv` mapping generated statement lines to C∆ source lines and byte columns.
+
+**Inferred locals and Python-style ranges.** `auto total = 0` infers a mutable local of type `int`. The prelude's `range()` supports one, two, or three integer arguments, exclusive stops, and either direction. A `Range` can be reused in `for`, sliced or indexed, and tested for membership without materializing its elements.
+
+**Source diagnostics.** cdt underlines the relevant token, suggests a likely spelling, and points to the declaration when a name has gone out of scope. The default report shows up to five distinct C∆ errors. Rust backend errors include the C∆ location when available. Set `CDT_BACKEND_TRACE=1` to see the full Cargo diagnostics with the same source mapping.
 
 **Replayable generated tests.** Set `CDT_TEST_SEED` to a decimal unsigned 64-bit integer to reproduce the same generated programs and expected values. Test cases derive independent streams by name, so test order does not affect a replay.
 

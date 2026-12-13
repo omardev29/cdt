@@ -168,6 +168,12 @@ fn define<'a>(
         ));
     }
     if let Some(rest) = rest.strip_prefix('(') {
+        if crate::syntax::PRELUDE_CALLS.contains(&name) {
+            return Err(Diagnostic::new(
+                position,
+                format!("macro '{name}' conflicts with a prelude function"),
+            ));
+        }
         let (parameter, rest) = identifier(rest.trim_start()).ok_or_else(invalid)?;
         let expression = rest
             .trim_start()
@@ -243,8 +249,10 @@ impl Scanner {
                             column: index + 1,
                         })
                     }
-                    ('(', _) if active => self.parentheses += 1,
-                    (')', _) if active => self.parentheses = self.parentheses.saturating_sub(1),
+                    ('(' | '[', _) if active => self.parentheses += 1,
+                    (')' | ']', _) if active => {
+                        self.parentheses = self.parentheses.saturating_sub(1)
+                    }
                     _ => {}
                 }
             }
