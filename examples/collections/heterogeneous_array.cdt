@@ -1,0 +1,8 @@
+// Use Variant when an array must hold values of unrelated types.
+func main() -> void:
+	var cells: Array[Variant] = [42, true]
+	match cells[1]:
+		case flag: bool:
+			println(flag)
+		case _:
+			println("not a flag")

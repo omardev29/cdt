@@ -1,0 +1,7 @@
+// Select target-specific code with a transpilation directive.
+func main() -> void:
+	#if __UNIX__
+	println("Unix")
+	#else
+	println("Other")
+	#endif

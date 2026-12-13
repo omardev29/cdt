@@ -1,0 +1,7 @@
+// Read a view without copying the elements, then reuse the owner after the last read.
+func main() -> void:
+	auto values = [10, 20]
+	auto first_view = values.view()
+	println(first_view[0])
+	values.push(30)
+	println(len(values))

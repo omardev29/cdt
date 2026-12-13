@@ -1,0 +1,8 @@
+// The compiler infers a mutable loan when the function appends to a String.
+func add_period(title: String) -> void:
+	title.append(".")
+
+func main() -> void:
+	auto title = String("Done")
+	add_period(title)
+	println(title)

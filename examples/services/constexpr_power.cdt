@@ -1,0 +1,6 @@
+// Use constexpr when the compiler must evaluate an expression.
+constexpr tiles_per_side: int = 8
+constexpr tiles: int = tiles_per_side ** 2
+
+func main() -> void:
+	println(tiles)

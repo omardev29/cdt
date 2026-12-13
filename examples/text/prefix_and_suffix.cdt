@@ -1,0 +1,7 @@
+// Match an exact prefix or suffix, including punctuation.
+import std.text as text
+
+func main() -> void:
+	const name: str = "reports/annual.txt"
+	println(text.starts_with(name, "reports/"))
+	println(text.ends_with(name, ".txt"))

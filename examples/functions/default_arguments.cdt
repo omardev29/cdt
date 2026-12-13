@@ -1,0 +1,7 @@
+// Use a default when most calls share one setting.
+func scale(value: int, factor: int = 2) -> int:
+	return value * factor
+
+func main() -> void:
+	println(scale(6))
+	println(scale(6, 3))

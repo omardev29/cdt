@@ -1,0 +1,6 @@
+// Use exists() to check for a missing file while preserving permission errors.
+func main() -> void:
+	if exists("cdt-example-absent.conf")?:
+		println("configuration found")
+	else:
+		println("using defaults")

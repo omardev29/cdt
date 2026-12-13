@@ -1,0 +1,5 @@
+// Use an explicit type when the representation matters, and auto for ordinary inference.
+func main() -> void:
+	var boxes: i16 = 4
+	auto per_box = 6
+	println((boxes as int) * per_box)

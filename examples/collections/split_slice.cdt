@@ -1,0 +1,8 @@
+// Split a mutable array into two disjoint views that can be used together.
+func main() -> void:
+	var window: [int; 4] = [0, 0, 0, 0]
+	match window.split_at(2)?:
+		case (left: Slice[int], right: Slice[int]):
+			left[0] = 5
+			right[0] = 7
+	println(window[0] + window[2])

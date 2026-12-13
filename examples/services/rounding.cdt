@@ -1,0 +1,5 @@
+// round() goes to the nearest integer; trunc() removes the fractional part.
+func main() -> void:
+	println(round(-2.5))
+	println(trunc(-2.9))
+	println(abs(-6.5))

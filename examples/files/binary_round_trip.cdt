@@ -1,0 +1,7 @@
+// Write bytes directly and inspect the resulting Array[u8].
+func main() -> void:
+	var signature: Array[u8] = [137, 80, 78, 71]
+	write_bytes("cdt-example-signature.bin", signature)?
+	auto loaded = read_bytes("cdt-example-signature.bin")?
+	println(loaded[0])
+	println(len(loaded))

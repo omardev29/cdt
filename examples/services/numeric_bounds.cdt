@@ -1,0 +1,6 @@
+// Minimum, maximum and clamping preserve the type of the operands.
+func main() -> void:
+	var reading: i16 = 130
+	println(min(reading, 100))
+	println(max(reading, 100))
+	println(clamp(reading, 0, 100))

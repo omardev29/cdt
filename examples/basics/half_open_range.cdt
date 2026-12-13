@@ -1,0 +1,6 @@
+// Prefer .. for a simple range with an excluded upper bound.
+func main() -> void:
+	auto total = 0
+	for number: int in 1..5:
+		total += number
+	println(total)

@@ -1,0 +1,11 @@
+// Catch a recoverable typed error from a function called with ?.
+func nonzero(value: int) -> Result[int, str]:
+	if value == 0:
+		return Err("zero")
+	return Ok(value)
+
+func main() -> void:
+	try:
+		println(nonzero(0)?)
+	catch reason: str:
+		println("Rejected: {reason}")

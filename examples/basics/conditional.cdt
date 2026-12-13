@@ -1,0 +1,9 @@
+// Choose one branch with if, elif and else.
+func main() -> void:
+	var water: int = 35
+	if water < 20:
+		println("refill")
+	elif water < 50:
+		println("half full")
+	else:
+		println("full")

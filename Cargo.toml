@@ -17,6 +17,14 @@ path = "tests/cli/main.rs"
 name = "rust_output"
 path = "tests/rust_output/main.rs"
 
+[[test]]
+name = "examples"
+path = "tests/examples/main.rs"
+
+[[test]]
+name = "binary_size"
+path = "tests/binary_size/main.rs"
+
 [workspace]
 exclude = ["vendor/cdelta-std"]
 

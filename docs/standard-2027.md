@@ -531,11 +531,25 @@ Human-readable diagnostics go to stderr. Machine-readable diagnostics include co
 
 ## 13. Foreign interfaces and trust boundary
 
-Dependency declarations select origin, version, supported targets, and build or linker needs. Adapters define the ABI and the contract of each symbol exposed to C∆. They describe ownership, nullability, lifetimes, aliasing, thread restrictions, valid inputs, minimum sizes, error translation, and resource release where applicable.
+Dependency declarations select origin, version, supported targets, and build or linker needs. A foreign symbol needs a validated call and resource contract. That contract can come from the Rust type system and compiler-checked metadata or from a registered adapter. It covers ownership, nullability, lifetimes, aliasing, thread restrictions, valid inputs, minimum sizes, error translation, and resource release where applicable.
 
 ### Rust crates
 
-Declare a Cargo package version and alias, then import with `import rust.alias.symbol`. Cargo resolves versions and features. Generated Rust calls Rust APIs with the same toolchain and its internal Rust ABI. The automatic subset covers supported scalars, enums, known aggregates, representable references and slices, and adaptable return types. The generated caller is checked against the exact dependency version and features. Macros, higher-ranked lifetimes, difficult associated types, self-referential values, and unfamiliar external Rust types can require registered adapters. Discovery mechanisms that consume unstable rustc or rustdoc data are isolated behind versioned tooling.
+cdt aims to let users add an ordinary Rust crate, import its public symbols and call its supported APIs entirely from C∆. The planned entry points are `cdt add --rust package` or `cargo add package` against a persistent Cargo manifest selected by the C∆ project. Both feed Cargo's package, alias and feature resolution. Generated export manifests remain build output. A project can use dependency versions, feature flags, and Cargo's lockfile and vendoring mechanisms with either entry point.
+
+Import a public symbol with `import rust.alias.symbol`. cdt discovers public, reachable signatures for the resolved package graph, features and target, including public re-exports. It translates supported scalars, enums, known aggregates, references, slices, and return types, and emits direct calls checked by Rust against that exact dependency. Public structs with private representation can be exposed as opaque owned values with Rust-managed destruction and callable supported methods. The automatic path requires no crate-specific registration or handwritten C∆ bindings.
+
+For example, the planned 0.11 coverage includes a crate exposing a constructor returning `Result` and a method borrowing `str`, as in the following usage after `cdt add --rust regex`.
+
+```cdelta
+import rust.regex.Regex
+
+func main() -> void:
+	auto pattern = Regex.new("[0-9]+")?
+	println(pattern.is_match("C∆ 2027"))
+```
+
+Default to automatic imports when the call can be checked without weakening ownership or type guarantees. Broaden coverage in stages to generic instantiations with resolvable bounds, methods on common trait-backed types, and additional borrowed returns. If a signature cannot be imported, report the exact symbol and the unsupported type, lifetime, trait, macro, or safety requirement. Other compatible exports of the same crate remain usable. Higher-ranked lifetimes, unresolved associated types, self-referential values and macro interfaces may require an adapter until a sound automatic mapping is available. Discovery mechanisms that consume unstable rustc or rustdoc data are isolated behind versioned tooling.
 
 Passing an owned Rust `String` transfers it; `&str` and `&[T]` borrow for the call. A returned borrow needs a documented identifiable origin. A foreign-owned Rust type can be exposed behind an opaque handle with destruction and methods. Generic adapters may choose a concrete instantiation, and adaptable `Option` and `Result` retain their structure. Crate-specific errors can map to declared C∆ errors.
 
@@ -561,7 +575,7 @@ Adapter source paths are relative to the adapter manifest. The Rust function can
 
 ### C headers, linking, and ownership
 
-C import paths use `c.alias.symbol`. Clang resolves headers with the target, defines, and include configuration matching the library. Those declarations determine ABI and layout. The adapter supplies the resource and behavior contract. The backend may use bindgen to generate Rust declarations and emits Rust calls with the appropriate ABI.
+C import paths use `c.alias.symbol`. C discovery is best-effort. Clang resolves headers with the target, defines, and include configuration matching the library. Those declarations determine ABI and layout. cdt can automate compatible calls when it can validate enough information from the declarations and recognized annotations. Where ownership, lifetime or behavior remains ambiguous, the user supplies a contract or adapter. The backend may use bindgen to generate Rust declarations and emits Rust calls with the appropriate ABI.
 
 | C construct | C∆ exposure |
 | --- | --- |

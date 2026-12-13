@@ -1,0 +1,9 @@
+// The function receives all trailing int arguments as a borrowed slice.
+func sum(...values: int) -> int:
+	auto total = 0
+	for value: int in values:
+		total += value
+	return total
+
+func main() -> void:
+	println(sum(4, 8, 15))

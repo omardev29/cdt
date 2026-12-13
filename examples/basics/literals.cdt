@@ -1,0 +1,6 @@
+// Hexadecimal, binary and decimal spellings can describe the same integer.
+func main() -> void:
+	const mask: u8 = 0xff
+	const flags: u8 = 0b0011_1111
+	println(mask & flags)
+	println(1_000 + 0o10)

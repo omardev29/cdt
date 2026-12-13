@@ -1,0 +1,5 @@
+// Count Unicode scalar values or bytes depending on what a caller needs.
+func main() -> void:
+	const word: str = "café"
+	println(len_chars(word))
+	println(len_bytes(word))

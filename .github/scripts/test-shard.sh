@@ -21,7 +21,7 @@ ordinal=0
 failed=0
 log=$(mktemp)
 trap 'unlink "$log"' EXIT
-for suite in unit cli language rust_output std; do
+for suite in unit cli language rust_output std examples binary_size; do
     command=(cargo test --frozen --release)
     case "$suite" in
         unit) command+=(--bin cdt) ;;
@@ -45,7 +45,7 @@ for suite in unit cli language rust_output std; do
         printf '%s: %s cases\n' "$suite" "${#selected[@]}"
         if ! "${command[@]}" -- --exact --test-threads "${CDT_TEST_THREADS:-2}" "${selected[@]}" 2>&1 | tee "$log"; then
             failed=1
-            awk '/FAILED|panicked at|^error|^cdt failed|^program.cdt:|^  = help:/ {
+            awk '/FAILED|panicked at|^error|^cdt failed|^program.cdt:|^  = help:|^example |^binary size / {
                 gsub(/%/, "%25"); gsub(/\r/, "%0D"); print "::error::" $0;
             }' "$log"
         fi

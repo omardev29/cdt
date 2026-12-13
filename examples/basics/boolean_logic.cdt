@@ -1,0 +1,6 @@
+// Combine boolean permissions without converting integers into booleans.
+func main() -> void:
+	var verified: bool = true
+	var suspended: bool = false
+	println(verified and not suspended)
+	println(verified xor suspended)

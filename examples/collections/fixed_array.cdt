@@ -1,0 +1,5 @@
+// A fixed array has its length in the type and stores the elements inline.
+func main() -> void:
+	var pixels: [u8; 3] = [5, 6, 7]
+	pixels[1] = 9
+	println(pixels[1])

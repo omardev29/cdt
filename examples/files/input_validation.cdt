@@ -1,0 +1,7 @@
+// Recover from an invalid number without aborting the program.
+func main() -> void:
+	match input("Count? ", int):
+		case Ok(count: int):
+			println(count)
+		case Err(reason: InputError):
+			println("Expected an integer")

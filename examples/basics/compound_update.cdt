@@ -1,0 +1,6 @@
+// A compound assignment updates a mutable binding in place.
+func main() -> void:
+	var balance: int = 20
+	balance += 8
+	balance /= 2
+	println(balance)

@@ -1,0 +1,5 @@
+// Place an expression inside braces to include its value in a string.
+func main() -> void:
+	const price: int = 12
+	const quantity: int = 3
+	println("Total: {price * quantity}")

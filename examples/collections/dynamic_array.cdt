@@ -1,0 +1,6 @@
+// Push onto a typed Array when its size is known only at runtime.
+func main() -> void:
+	var scores: Array[int] = [9, 12]
+	scores.push(14)
+	println(len(scores))
+	println(scores[2])

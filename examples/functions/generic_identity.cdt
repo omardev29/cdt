@@ -1,0 +1,7 @@
+// One implementation can specialize for different static types.
+func identity[T](value: T) -> T:
+	return value
+
+func main() -> void:
+	println(identity(true))
+	println(identity::[u8](42))

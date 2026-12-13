@@ -1,26 +1,37 @@
 # cdt
 
-`cdt` transpiles C∆ to Rust and uses Cargo and rustc to build native executables. Version 0.8 implements the portable library milestone of the C∆ 2027 draft on Linux.
+`cdt` **0.8.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release implements the portable standard library milestone.
 
+- [Learn C∆ with 60 runnable examples](examples/README.md)
 - [C∆ 2027 draft standard](docs/standard-2027.md)
 - [Roadmap from cdt 0.1 to 1.0](ROADMAP.md)
 - [Repository rules](AGENT.md)
 - [Independent C∆ standard library](https://github.com/omardev29/cdelta-std)
 
-## Build and run
+## Install with Cargo
 
 The reference toolchain is Rust 1.100.1 with the bundled Cargo 1.100.1. Install it with rustup if needed. The checkout pins the reference toolchain and declares a minimum Rust version instead of checking for an exact version. Use `cargo +stable` or another compatible newer installed toolchain to override that pin. The backend invokes the executable in `CARGO` when set and otherwise finds `cargo` on `PATH`.
 
 ```sh
-cargo build --frozen --release
-cargo run --frozen --release -- --release examples/hello.cdt -o hello
+git clone https://github.com/omardev29/cdt.git
+cd cdt
+cargo install --path . --locked --offline
+cdt --version
+```
+
+Cargo installs `cdt` in its binary directory, normally `~/.cargo/bin`. Add that directory to `PATH` to use `cdt` from any project.
+
+## Compile a program
+
+```sh
+cdt --release examples/hello.cdt -o hello
 ./hello
 ```
 
 Check a file without linking with `--check`. Use `--script` for top-level statements. To inspect or separately build a Rust export, run the following.
 
 ```sh
-cargo run --frozen --release -- -R -verbose-rust examples/hello.cdt -o hello-rust
+cdt -R -verbose-rust examples/hello.cdt -o hello-rust
 cargo run --frozen --manifest-path hello-rust/Cargo.toml
 ```
 
@@ -50,7 +61,7 @@ CDT_TEST_SEED=42 bash .github/scripts/test-shard.sh 3 10
 GitHub Actions runs ten Linux jobs using the official Rust image for the pinned toolchain. Each job lists the tests, sorts names within each suite, and runs its share by ordinal modulo ten. CI derives distinct, replayable seeds from the commit and shard index. Use `--list` to see a shard without running its cases. The smoke command runs locally before a push.
 Run `bash .github/scripts/watch-ci.sh` after pushing. The watcher subscribes to associated open pull requests and reports failed jobs as they complete.
 
-The default run varies bounded inputs in most language cases. Failures report the program and seed for replay. The language suite compiles and executes Linux binaries. CLI diagnostics and the offline generated Rust project are checked separately.
+The language conformance suite varies bounded inputs and reports the program and seed for replay. The separate teaching-example suite checks every example's output and the relevant structure of its generated Rust. Linux x86-64 GNU binary-size tests fail when a stripped `--release -Oz` executable grows more than 8% above its recorded baseline. CLI diagnostics and offline Rust export also have their own tests. [Size budgets](benchmarks/binary_size/README.md)
 
 ## Modules and packages
 

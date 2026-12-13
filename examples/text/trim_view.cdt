@@ -1,0 +1,5 @@
+// trim() borrows the text inside surrounding Unicode whitespace.
+func main() -> void:
+	auto raw = String("  delta  ")
+	auto label = trim(raw)
+	println(label)

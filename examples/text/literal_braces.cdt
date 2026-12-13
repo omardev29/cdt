@@ -1,0 +1,4 @@
+// Use double braces to render literal braces in an interpolated string.
+func main() -> void:
+	const year: int = 2027
+	println("edition = {{{year}}}")

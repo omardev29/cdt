@@ -1,0 +1,8 @@
+// A helper that only reads an owned String can take a read-only loan.
+func show(title: String) -> void:
+	println(title)
+
+func main() -> void:
+	auto title = String("Field notes")
+	show(title)
+	println(title)

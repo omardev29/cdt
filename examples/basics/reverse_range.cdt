@@ -1,0 +1,4 @@
+// Use range() for a negative step or any step other than one.
+func main() -> void:
+	for floor: int in range(5, 0, -2):
+		println(floor)

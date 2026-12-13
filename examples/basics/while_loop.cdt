@@ -1,0 +1,6 @@
+// Repeat while a condition holds, updating the loop variable in the body.
+func main() -> void:
+	auto remaining = 3
+	while remaining > 0:
+		println(remaining)
+		remaining -= 1

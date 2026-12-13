@@ -1,0 +1,12 @@
+// Use an enum for a closed set of alternatives with different data.
+enum Route:
+	Home
+	Page(number: int)
+
+func main() -> void:
+	auto route = Route.Page(4)
+	match route:
+		case Route.Home:
+			println("Home")
+		case Route.Page(index: int):
+			println("Page {index}")

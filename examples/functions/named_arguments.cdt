@@ -1,0 +1,6 @@
+// Named arguments let a call show what each value means.
+func area(width: int, height: int) -> int:
+	return width * height
+
+func main() -> void:
+	println(area(height: 3, width: 7))

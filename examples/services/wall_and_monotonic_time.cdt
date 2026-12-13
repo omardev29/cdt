@@ -1,0 +1,6 @@
+// Use the monotonic clock for measuring elapsed time and the wall clock for Unix time.
+func main() -> void:
+	auto start = monotonic_now()
+	auto elapsed = monotonic_now() - start
+	println(elapsed >= 0)
+	println(wall_now() > 0)

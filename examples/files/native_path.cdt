@@ -1,0 +1,5 @@
+// Construct a reusable native Path from text.
+func main() -> void:
+	auto path = Path.new("cdt-example-path.txt")
+	write_text(path, "stored")?
+	println(exists(path)?)
