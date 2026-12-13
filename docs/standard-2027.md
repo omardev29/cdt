@@ -279,6 +279,8 @@ A C∆ dependency may restrict selection with a `target` triple, a `profile` of 
 
 A workspace uses one `cdt.lock`. It records package identity, origin, revision where applicable, effective edition, and resolved graph edges with target and profile conditions. Directive configurations that change the dependency graph need identifiable resolutions. A build selects the applicable subset and validates it against the manifests. The corresponding Rust build keeps its Cargo locks. Changing a revision, resolution condition, or effective edition can require updating the lock. `--locked` checks before artifact production. Content changes in a local dependency invalidate caches even when its locked identity is unchanged.
 
+The [native package command specification](native-packages.md) defines cdt 0.10's interface for populating these manifests and the lockfile. Cached and vendored C∆ packages have the same source-level import and visibility rules.
+
 ## 9. Transpilation directives and constant evaluation
 
 `#if`, `#elif`, `#else`, and `#endif` each occupy a complete logical line. Conditions allow Boolean literals, built-in flags, configured names, indicators introduced by `#define`, `defined(NAME)`, `!`, `&&`, `||`, and parentheses. The three Boolean operators bind in that order, strongest first. Binary directives short-circuit. An unknown name is diagnosed when read as a Boolean value. `defined(NAME)` can test an absent name.

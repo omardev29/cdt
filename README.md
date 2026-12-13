@@ -78,6 +78,10 @@ under `.cdt/git/` in the workspace. An entry can also select a `target`,
 a `profile` of `debug` or `release`, and a Boolean `cfg` name with optional
 `!` negation. Dependencies use their own edition and directive configuration.
 
+The [native package specification](docs/native-packages.md) shows a complete
+library layout usable with manual manifest declarations today and defines
+the planned `cdt add` and `cdt vendor` commands for 0.10.
+
 ## Ownership
 
 Version 0.6 supports local owned `String` values via `String(text)`.
