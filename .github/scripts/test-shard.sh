@@ -18,6 +18,9 @@ fi
 printf 'Shard %s/%s with CDT_TEST_SEED=%s\n' "$shard" "$count" "$CDT_TEST_SEED" >&2
 
 ordinal=0
+failed=0
+log=$(mktemp)
+trap 'unlink "$log"' EXIT
 for suite in unit cli language rust_output std; do
     command=(cargo test --frozen --release)
     case "$suite" in
@@ -40,6 +43,13 @@ for suite in unit cli language rust_output std; do
 
     if [[ $mode != --list && ${#selected[@]} -gt 0 ]]; then
         printf '%s: %s cases\n' "$suite" "${#selected[@]}"
-        "${command[@]}" -- --exact --test-threads "${CDT_TEST_THREADS:-2}" "${selected[@]}"
+        if ! "${command[@]}" -- --exact --test-threads "${CDT_TEST_THREADS:-2}" "${selected[@]}" 2>&1 | tee "$log"; then
+            failed=1
+            awk '/FAILED|panicked at|^error|^cdt failed|^program.cdt:|^  = help:/ {
+                gsub(/%/, "%25"); gsub(/\r/, "%0D"); print "::error::" $0;
+            }' "$log"
+        fi
     fi
 done
+
+exit "$failed"

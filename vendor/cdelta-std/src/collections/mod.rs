@@ -29,6 +29,14 @@ impl<K: Eq + Hash + Clone, V> Dictionary<K, V> {
             .and_then(|&index| self.slots[index].as_ref().map(|(_, value)| value))
     }
 
+    pub fn get_mut<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
+    where
+        K: Borrow<Q>,
+    {
+        let slot = *self.index.get(key)?;
+        self.slots[slot].as_mut().map(|(_, value)| value)
+    }
+
     pub fn contains<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
@@ -65,6 +73,10 @@ impl<K: Eq + Hash + Clone, V> Dictionary<K, V> {
             }
         }
         Some(value)
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.slots.iter().flatten().map(|(key, value)| (key, value))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &K> {

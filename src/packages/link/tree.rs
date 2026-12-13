@@ -132,6 +132,7 @@ fn block(
                 owner,
                 index,
                 value,
+                ..
             } => {
                 for expression_at in [owner, index, value] {
                     expression(expression_at, &symbols, &locals, visit)?;
@@ -155,6 +156,7 @@ fn block(
                 block(body, symbols.clone(), locals.clone(), visit)?;
             }
             S::For {
+                pair,
                 name,
                 iterable,
                 end,
@@ -167,6 +169,9 @@ fn block(
                 }
                 let mut inner = locals.clone();
                 inner.insert(name.clone());
+                if let Some(binding) = pair {
+                    inner.insert(binding.name.clone());
+                }
                 block(body, symbols.clone(), inner, visit)?;
             }
             S::Try(body, catches) => {

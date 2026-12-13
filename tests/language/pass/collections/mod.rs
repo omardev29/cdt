@@ -196,3 +196,19 @@ example!(
     "func same[T: Integral + Equatable](a: T, b: T) -> bool:\n\treturn (a | b) == a\nprintln(same($n, 0))\n",
     "true\n"
 );
+
+example!(
+    dictionary_items_borrow_pairs_in_insertion_order,
+    "var d: Dictionary[String, int] = {\"a\": $n, \"b\": 3}\nfor (key: str, value: int) in d.items():\n\tprintln(key); println(value)\n",
+    "a\n$n\nb\n3\n"
+);
+example!(
+    dictionary_compound_assignment_checks_one_key_in_order,
+    "func key() -> str:\n\tprintln(\"key\")\n\treturn \"a\"\nfunc rhs(n: int) -> int:\n\tprintln(\"rhs\")\n\treturn n\nvar d: Dictionary[String, int] = {\"a\": 2}\nd[key()] *= rhs($n)\nprintln(d[\"a\"] == $n * 2)\n",
+    "key\nrhs\ntrue\n"
+);
+example!(
+    array_compound_assignment_can_read_the_same_place,
+    "auto d = [$n]\nd[0] += d[0]\nprintln(d[0] == $n * 2)\n",
+    "true\n"
+);

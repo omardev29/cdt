@@ -46,6 +46,7 @@ pub enum StatementKind {
         value: Expression,
     },
     AssignIndex {
+        compound: Option<crate::ir::Operator>,
         owner: Expression,
         index: Expression,
         value: Expression,
@@ -65,6 +66,7 @@ pub enum StatementKind {
         body: Vec<Statement>,
     },
     For {
+        pair: Option<PatternBinding>,
         name: String,
         name_position: Position,
         declared: Option<Type>,

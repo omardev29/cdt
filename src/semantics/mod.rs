@@ -284,51 +284,8 @@ impl Checker<'_> {
                 owner,
                 index,
                 value,
-            } => {
-                let ast::ExpressionKind::Name(name) = &owner.kind else {
-                    return Err(Diagnostic::new(
-                        owner.position,
-                        "indexed assignment requires a named array or slice",
-                    ));
-                };
-                let binding = self.binding(name, owner.position)?;
-                let owner = self.expression(owner, None, guaranteed)?;
-                if let Type::Dictionary(key, item) = owner.ty {
-                    if !binding.mutable && !binding.parameter {
-                        return Err(Diagnostic::new(
-                            owner.position,
-                            "dictionary assignment needs a mutable binding",
-                        ));
-                    }
-                    return Ok((
-                        ir::Statement {
-                            position,
-                            kind: Lowered::AssignIndex {
-                                owner,
-                                index: self.owned_literal(index, key.ty(), guaranteed)?,
-                                value: self.owned_literal(value, item.ty(), guaranteed)?,
-                            },
-                        },
-                        false,
-                    ));
-                }
-                let item = match owner.ty {
-                    Type::Fixed(item, _) if binding.mutable => item,
-                    Type::Array(item) if binding.mutable || binding.parameter => item,
-                    Type::WritableSlice(item) => item,
-                    _ => {
-                        return Err(Diagnostic::new(
-                            owner.position,
-                            "indexed assignment requires a writable array or slice",
-                        ));
-                    }
-                };
-                Lowered::AssignIndex {
-                    owner,
-                    index: self.expect(index, Type::INT, guaranteed)?,
-                    value: self.expect(value, item.ty(), guaranteed)?,
-                }
-            }
+                compound,
+            } => self.assign_index(owner, index, value, *compound, guaranteed)?,
             Source::Output {
                 value,
                 newline,
@@ -361,6 +318,7 @@ impl Checker<'_> {
                         | Type::Array(_)
                         | Type::Dictionary(..)
                         | Type::DictionaryIter(..)
+                        | Type::DictionaryItems(..)
                         | Type::Variant
                         | Type::VariantView
                 ) {
@@ -408,6 +366,7 @@ impl Checker<'_> {
                 Lowered::While { condition, body }
             }
             Source::For {
+                pair,
                 name,
                 name_position,
                 declared,
@@ -418,6 +377,46 @@ impl Checker<'_> {
                 let declared = declared
                     .map(|ty| self.resolve_type(ty, position))
                     .transpose()?;
+                if let Some(second) = pair {
+                    let iterable = self.expression(iterable, None, guaranteed)?;
+                    let Type::DictionaryItems(key, item) = iterable.ty else {
+                        return Err(Diagnostic::new(
+                            position,
+                            "a pair loop needs dictionary.items()",
+                        ));
+                    };
+                    if end.is_some() {
+                        return Err(Diagnostic::new(position, "a pair loop cannot use .."));
+                    }
+                    let (key_annotation, key) = collections::iteration_type(key);
+                    let (item_annotation, item) = collections::iteration_type(item);
+                    require_type(*name_position, declared.unwrap(), key_annotation)?;
+                    require_type(
+                        second.position,
+                        self.resolve_type(second.ty, second.position)?,
+                        item_annotation,
+                    )?;
+                    self.scopes.push(HashMap::new());
+                    let symbol = self.pattern_binding(name, key, *name_position)?;
+                    let second = self.pattern_binding(&second.name, item, second.position)?;
+                    self.loops += 1;
+                    let (body, _) = self.statements(body, false)?;
+                    self.loops -= 1;
+                    self.end_scope();
+                    return Ok((
+                        ir::Statement {
+                            position,
+                            kind: Lowered::For {
+                                symbol,
+                                pair: Some(second),
+                                iterable,
+                                end: None,
+                                body,
+                            },
+                        },
+                        false,
+                    ));
+                }
                 let (declared, iterable, end) = if let Some(end) = end {
                     let declared = declared.ok_or_else(|| {
                         Diagnostic::new(
@@ -493,6 +492,7 @@ impl Checker<'_> {
                 self.loops -= 1;
                 self.end_scope();
                 Lowered::For {
+                    pair: None,
                     symbol,
                     iterable,
                     end,

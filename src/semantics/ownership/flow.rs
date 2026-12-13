@@ -204,9 +204,28 @@ impl Flow<'_> {
                 owner,
                 index,
                 value,
+                previous,
             } => {
-                self.expression(index, Read, state, after, &[])?;
-                self.expression(value, Read, state, after, &[])?;
+                let key_mode = if previous.is_none() && matches!(owner.ty, Type::Dictionary(..)) {
+                    Consume
+                } else {
+                    Read
+                };
+                self.expression(index, key_mode, state, after, &[])?;
+                let mut held = Vec::new();
+                if let E::Load(name) = &owner.kind {
+                    held.push((name.clone(), Read));
+                }
+                if previous.is_some() && matches!(index.ty, Type::Str | Type::String) {
+                    held.extend(self.origin(index, state).into_iter().filter_map(|origin| {
+                        if let Origin::Owner(name) = origin {
+                            Some((name, Read))
+                        } else {
+                            None
+                        }
+                    }));
+                }
+                self.expression(value, Consume, state, after, &held)?;
                 self.expression(owner, Modify, state, after, &[])?;
             }
             S::Return(value) => {
@@ -254,6 +273,8 @@ impl Flow<'_> {
             }
             S::While { condition, body } => self.loop_body(Some(condition), body, state, after)?,
             S::For {
+                symbol,
+                pair,
                 iterable,
                 end,
                 body,
@@ -264,8 +285,17 @@ impl Flow<'_> {
                     self.expression(end, Read, state, after, &[])?;
                 }
                 let mut live = after.clone();
-                if borrowed(iterable.ty) || iterable.ty.owned() {
+                if borrowed(iterable.ty)
+                    || iterable.ty.owned()
+                    || matches!(iterable.ty, Type::Fixed(..))
+                {
+                    let origins = self.origin(iterable, state);
+                    state.views.insert(symbol.clone(), origins.clone());
+                    if let Some(other) = pair {
+                        state.views.insert(other.clone(), origins.clone());
+                    }
                     if !iterable.ty.owned()
+                        && !matches!(iterable.ty, Type::Fixed(..))
                         && let E::Load(name) = &iterable.kind
                     {
                         live.insert(name.clone());
@@ -274,9 +304,7 @@ impl Flow<'_> {
                             "#iterator:{}:{}",
                             iterable.position.line, iterable.position.column
                         );
-                        state
-                            .views
-                            .insert(iterator.clone(), self.origin(iterable, state));
+                        state.views.insert(iterator.clone(), origins);
                         live.insert(iterator);
                     }
                 }
@@ -417,7 +445,9 @@ impl Flow<'_> {
             E::Propagate(value) => self.origin(value, state),
             E::Collection(
                 owner,
-                crate::ir::CollectionOp::Keys | crate::ir::CollectionOp::Values,
+                crate::ir::CollectionOp::Keys
+                | crate::ir::CollectionOp::Values
+                | crate::ir::CollectionOp::Items,
                 _,
             )
             | E::RangeIndex(owner, _)
@@ -429,7 +459,9 @@ impl Flow<'_> {
                     self.origin(owner, state)
                 }
             }
-            E::Load(name) if value.ty.owned() => HashSet::from([Origin::Owner(name.clone())]),
+            E::Load(name) if value.ty.owned() || matches!(value.ty, Type::Fixed(..)) => {
+                HashSet::from([Origin::Owner(name.clone())])
+            }
             E::Load(name) => state
                 .views
                 .get(name)

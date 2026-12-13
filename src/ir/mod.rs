@@ -46,6 +46,7 @@ pub enum StatementKind {
         value: Expression,
     },
     AssignIndex {
+        previous: Option<String>,
         owner: Expression,
         index: Expression,
         value: Expression,
@@ -65,6 +66,7 @@ pub enum StatementKind {
         body: Vec<Statement>,
     },
     For {
+        pair: Option<String>,
         symbol: String,
         iterable: Expression,
         end: Option<Expression>,
@@ -245,6 +247,7 @@ pub enum CollectionOp {
     Remove,
     Keys,
     Values,
+    Items,
 }
 
 impl CollectionOp {
@@ -258,6 +261,7 @@ impl CollectionOp {
             "remove" => Self::Remove,
             "keys" => Self::Keys,
             "values" => Self::Values,
+            "items" => Self::Items,
             _ => return None,
         })
     }

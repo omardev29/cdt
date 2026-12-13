@@ -130,6 +130,7 @@ pub enum Type {
     Array(Atom),
     Dictionary(Atom, Atom),
     DictionaryIter(Atom, Atom, bool),
+    DictionaryItems(Atom, Atom),
     Variant,
     VariantView,
     Enum(usize),
@@ -169,7 +170,9 @@ impl fmt::Display for Type {
             Self::Slice(item) => write!(out, "Slice[{item}]"),
             Self::Array(item) => write!(out, "Array[{item}]"),
             Self::Dictionary(key, item) => write!(out, "Dictionary[{key}, {item}]"),
-            Self::DictionaryIter(..) => out.write_str("dictionary iterator"),
+            Self::DictionaryIter(..) | Self::DictionaryItems(..) => {
+                out.write_str("dictionary iterator")
+            }
             Self::Variant | Self::VariantView => out.write_str("Variant"),
             Self::Enum(id) => write!(out, "enum at declaration {id}"),
             Self::Generic(id) => write!(out, "type parameter #{id}"),
@@ -316,6 +319,7 @@ impl Type {
             Self::Variant
             | Self::VariantView
             | Self::DictionaryIter(..)
+            | Self::DictionaryItems(..)
             | Self::Error
             | Self::Void
             | Self::Conversion(_) => false,

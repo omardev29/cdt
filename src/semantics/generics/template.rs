@@ -53,6 +53,7 @@ fn check_block(
                 owner,
                 index,
                 value,
+                ..
             } => {
                 for part in [owner, index, value] {
                     check_expression(part, &locals, bounds)?;
@@ -70,6 +71,7 @@ fn check_block(
                 check_block(body, locals.clone(), bounds)?;
             }
             S::For {
+                pair,
                 name,
                 declared,
                 iterable,
@@ -85,6 +87,9 @@ fn check_block(
                 let ty = declared.or_else(|| iterable.and_then(element));
                 if let Some(ty) = ty {
                     scope.insert(name.clone(), ty);
+                }
+                if let Some(binding) = pair {
+                    scope.insert(binding.name.clone(), binding.ty);
                 }
                 check_block(body, scope, bounds)?;
             }

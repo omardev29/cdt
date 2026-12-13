@@ -161,7 +161,7 @@ impl Parser {
         })
     }
 
-    fn pair_pattern(&mut self) -> Result<[PatternBinding; 2], Diagnostic> {
+    pub(super) fn pair_pattern(&mut self) -> Result<[PatternBinding; 2], Diagnostic> {
         let first = self.pattern_binding()?;
         self.expect(Kind::Comma, "expected ',' between tuple bindings")?;
         let second = self.pattern_binding()?;

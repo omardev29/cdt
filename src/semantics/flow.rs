@@ -318,7 +318,7 @@ impl Checker<'_> {
         ])
     }
 
-    fn pattern_binding(
+    pub(super) fn pattern_binding(
         &mut self,
         name: &str,
         ty: Type,

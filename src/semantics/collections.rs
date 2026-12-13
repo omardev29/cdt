@@ -212,14 +212,21 @@ impl Checker<'_> {
                     self.owned_literal(value, item.ty(), guaranteed)?,
                 ],
             ),
-            (Type::Dictionary(key, item), Op::Keys | Op::Values, []) => {
+            (Type::Dictionary(key, item), Op::Keys | Op::Values | Op::Items, []) => {
                 if !matches!(receiver.kind, E::Load(_)) {
                     return Err(Diagnostic::new(
                         position,
                         "dictionary iteration needs a named owner",
                     ));
                 }
-                (Type::DictionaryIter(key, item, op == Op::Keys), Vec::new())
+                (
+                    if op == Op::Items {
+                        Type::DictionaryItems(key, item)
+                    } else {
+                        Type::DictionaryIter(key, item, op == Op::Keys)
+                    },
+                    Vec::new(),
+                )
             }
             _ => return Err(error()),
         };
@@ -287,5 +294,93 @@ impl Checker<'_> {
             Type::Variant,
             E::PackVariant(Box::new(value)),
         ))
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn assign_index(
+        &mut self,
+        source: &Source,
+        index: &Source,
+        value: &Source,
+        compound: Option<crate::ir::Operator>,
+        guaranteed: bool,
+    ) -> Result<crate::ir::StatementKind, Diagnostic> {
+        let S::Name(name) = &source.kind else {
+            return Err(Diagnostic::new(
+                source.position,
+                "indexed assignment requires a named array or slice",
+            ));
+        };
+        let binding = self.binding(name, source.position)?;
+        let owner = self.expression(source, None, guaranteed)?;
+        let mutable = binding.mutable || binding.parameter;
+        let (item, index) = match owner.ty {
+            Type::Dictionary(key, item) if mutable => (
+                item,
+                if compound.is_some() {
+                    self.dictionary_key(index, key, guaranteed)?
+                } else {
+                    self.owned_literal(index, key.ty(), guaranteed)?
+                },
+            ),
+            Type::Fixed(item, _) if binding.mutable => {
+                (item, self.expect(index, Type::INT, guaranteed)?)
+            }
+            Type::Array(item) if mutable => (item, self.expect(index, Type::INT, guaranteed)?),
+            Type::WritableSlice(item) => (item, self.expect(index, Type::INT, guaranteed)?),
+            _ => {
+                return Err(Diagnostic::new(
+                    source.position,
+                    "indexed assignment requires a writable array or slice",
+                ));
+            }
+        };
+        let (previous, value) = if let Some(operator) = compound {
+            let placeholder = "#indexed_previous".to_owned();
+            let symbol = self.symbol("previous");
+            self.scopes.push(std::collections::HashMap::from([(
+                placeholder.clone(),
+                super::Binding {
+                    declared: item.ty(),
+                    mutable: false,
+                    symbol: symbol.clone(),
+                    position: source.position,
+                    constant: None,
+                    global: false,
+                    parameter: false,
+                },
+            )]));
+            let expression = Source {
+                position: value.position,
+                kind: S::Binary(
+                    Box::new(Source {
+                        position: source.position,
+                        kind: S::Name(placeholder),
+                    }),
+                    operator,
+                    Box::new(value.clone()),
+                ),
+            };
+            let checked = self.expect(&expression, item.ty(), guaranteed);
+            self.scopes.pop();
+            (Some(symbol), checked?)
+        } else {
+            (None, self.owned_literal(value, item.ty(), guaranteed)?)
+        };
+        Ok(crate::ir::StatementKind::AssignIndex {
+            owner,
+            index,
+            value,
+            previous,
+        })
+    }
+}
+
+pub(super) fn iteration_type(item: Atom) -> (Type, Type) {
+    match item {
+        Atom::String => (Type::Str, Type::Str),
+        Atom::Variant => (Type::Variant, Type::VariantView),
+        _ => (item.ty(), item.ty()),
     }
 }

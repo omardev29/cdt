@@ -284,12 +284,18 @@ impl Parser {
                 body: self.block()?,
             }
         } else if self.take_if(&Kind::For) {
-            let name_position = self.peek().position;
-            let name = self.name()?;
-            let declared = if self.take_if(&Kind::Colon) {
-                Some(self.type_name()?)
+            let (name, name_position, declared, pair) = if self.take_if(&Kind::LeftParen) {
+                let [first, second] = self.pair_pattern()?;
+                (first.name, first.position, Some(first.ty), Some(second))
             } else {
-                None
+                let position = self.peek().position;
+                let name = self.name()?;
+                let ty = if self.take_if(&Kind::Colon) {
+                    Some(self.type_name()?)
+                } else {
+                    None
+                };
+                (name, position, ty, None)
             };
             self.expect(Kind::In, "expected 'in' after loop binding")?;
             let iterable = self.expression(0)?;
@@ -299,6 +305,7 @@ impl Parser {
                 None
             };
             StatementKind::For {
+                pair,
                 name,
                 name_position,
                 declared,
@@ -423,7 +430,14 @@ impl Parser {
                     },
                     0,
                 )?;
-                if self.take_if(&Kind::Assign) {
+                let assign = self.take_if(&Kind::Assign);
+                let compound = if let Kind::Compound(operator) = self.peek().kind {
+                    self.tokens.next();
+                    Some(operator)
+                } else {
+                    None
+                };
+                if assign || compound.is_some() {
                     let ExpressionKind::RangeIndex(owner, index) = value.kind else {
                         return Err(Diagnostic::new(
                             value.position,
@@ -431,6 +445,7 @@ impl Parser {
                         ));
                     };
                     StatementKind::AssignIndex {
+                        compound,
                         owner: *owner,
                         index: *index,
                         value: self.expression(0)?,

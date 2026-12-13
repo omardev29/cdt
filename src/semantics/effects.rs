@@ -58,6 +58,7 @@ fn block(body: &[Statement], effects: &HashMap<String, Errors>) -> Errors {
                 owner,
                 index,
                 value,
+                ..
             } => {
                 for expression in [owner, index, value] {
                     visit(expression, effects, &mut errors);

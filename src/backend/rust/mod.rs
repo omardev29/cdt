@@ -93,7 +93,7 @@ fn rust_type(ty: Type) -> String {
             rust_type(key.ty()),
             rust_type(item.ty())
         ),
-        Type::DictionaryIter(..) => "_".into(),
+        Type::DictionaryIter(..) | Type::DictionaryItems(..) => "_".into(),
         Type::Variant => "Box<dyn std::any::Any>".into(),
         Type::VariantView => "&dyn std::any::Any".into(),
         Type::Enum(id) => format!("CdtEnum{id}"),
@@ -187,14 +187,9 @@ impl Emitter {
                 owner,
                 index,
                 value,
+                previous,
             } => {
-                self.fatal = true;
-                let owner = self.expression(owner);
-                let index = self.expression(index);
-                let value = self.expression(value);
-                self.line(depth, format_args!(
-                    "{{ let cdt_index = usize::try_from({index}).unwrap_or(usize::MAX); if cdt_index >= ({owner}).len() {{ cdt_fatal(\"array or slice index is out of bounds\"); }} let cdt_value = {value}; ({owner})[cdt_index] = cdt_value; }}"
-                ));
+                self.assignment_index(owner, index, value, previous.as_deref(), depth);
             }
             StatementKind::Output {
                 value,
@@ -248,12 +243,18 @@ impl Emitter {
                 self.line(depth, "}");
             }
             StatementKind::For {
+                pair,
                 symbol,
                 iterable,
                 end,
                 body,
             } => {
                 let translation = Self::collection_iterator(iterable.ty);
+                let entry_types = if let Type::DictionaryItems(k, v) = iterable.ty {
+                    Some((k, v))
+                } else {
+                    None
+                };
                 let slice = matches!(
                     iterable.ty,
                     Type::Slice(_) | Type::WritableSlice(_) | Type::Fixed(..)
@@ -262,6 +263,10 @@ impl Emitter {
                 let iterable = if let Some(end) = end {
                     let end = self.expression(end);
                     format!("({iterable})..({end})")
+                } else if let Some((key, item)) = entry_types {
+                    let key = Self::item_read(key, "key");
+                    let item = Self::item_read(item, "value");
+                    format!("({iterable}).map(|(key, value)| ({key}, {item}))")
                 } else if let Some((iter, map)) = translation {
                     format!("({iterable}){iter}{map}")
                 } else if slice {
@@ -270,9 +275,13 @@ impl Emitter {
                     iterable
                 };
                 let label = self.line_number;
+                let binding = pair.as_ref().map_or_else(
+                    || format!("v_{symbol}"),
+                    |second| format!("(v_{symbol}, v_{second})"),
+                );
                 self.line(
                     depth,
-                    format_args!("'cdt_loop_{label}: for v_{symbol} in {iterable} {{"),
+                    format_args!("'cdt_loop_{label}: for {binding} in {iterable} {{"),
                 );
                 self.loops.push(label);
                 self.block(body, depth + 1);

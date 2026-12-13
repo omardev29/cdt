@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::ir::{Expression, ExpressionKind as E, Statement, StatementKind as S, UseMode};
+use crate::ir::{Expression, ExpressionKind as E, Statement, StatementKind as S, Type, UseMode};
 
 pub(super) type Modes = HashMap<String, Vec<UseMode>>;
 
@@ -139,9 +139,19 @@ pub(super) fn block(
                 owner,
                 index,
                 value,
+                previous,
             } => {
-                expression(index, Read, modes, visit);
-                expression(value, Read, modes, visit);
+                expression(
+                    index,
+                    if previous.is_none() && matches!(owner.ty, Type::Dictionary(..)) {
+                        Consume
+                    } else {
+                        Read
+                    },
+                    modes,
+                    visit,
+                );
+                expression(value, Consume, modes, visit);
                 expression(owner, Modify, modes, visit);
             }
             S::If { arms, alternative } => {

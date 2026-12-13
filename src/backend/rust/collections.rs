@@ -89,6 +89,7 @@ impl Emitter {
             Op::Remove => format!("({owner}).remove({})", self.collection_key(&args[0])),
             Op::Keys => format!("({owner}).keys()"),
             Op::Values => format!("({owner}).values()"),
+            Op::Items => format!("({owner}).items()"),
         }
     }
 
@@ -209,6 +210,67 @@ impl Emitter {
             self.line(2, "std::fmt::Debug::fmt(self, out)");
             self.line(1, "}");
             self.line(0, "}");
+        }
+    }
+}
+
+impl Emitter {
+    pub(super) fn assignment_index(
+        &mut self,
+        owner: &Expression,
+        index: &Expression,
+        value: &Expression,
+        previous: Option<&str>,
+        depth: usize,
+    ) {
+        let dictionary = matches!(owner.ty, Type::Dictionary(..));
+        let owner = self.expression(owner);
+        if dictionary && previous.is_none() {
+            let index = self.expression(index);
+            let value = self.expression(value);
+            self.line(
+                depth,
+                format_args!("let _ = ({owner}).insert({index}, {value});"),
+            );
+            return;
+        }
+        self.fatal = true;
+        self.line(depth, "{");
+        if dictionary {
+            let key = self.collection_key(index);
+            self.line(depth + 1, format_args!("let cdt_key = {key};"));
+            let previous = previous.unwrap();
+            self.line(depth + 1, format_args!("let v_{previous} = *({owner}).get(cdt_key).unwrap_or_else(|| cdt_fatal(\"dictionary key does not exist\"));"));
+            let value = self.expression(value);
+            self.line(depth + 1, format_args!("let cdt_value = {value};"));
+            self.line(depth + 1, format_args!("*({owner}).get_mut(cdt_key).unwrap_or_else(|| cdt_fatal(\"dictionary key does not exist\")) = cdt_value;"));
+        } else {
+            let index = self.expression(index);
+            self.line(
+                depth + 1,
+                format_args!("let cdt_index = usize::try_from({index}).unwrap_or(usize::MAX);"),
+            );
+            self.line(depth + 1, format_args!("if cdt_index >= ({owner}).len() {{ cdt_fatal(\"array or slice index is out of bounds\"); }}"));
+            if let Some(previous) = previous {
+                self.line(
+                    depth + 1,
+                    format_args!("let v_{previous} = ({owner})[cdt_index];"),
+                );
+            }
+            let value = self.expression(value);
+            self.line(depth + 1, format_args!("let cdt_value = {value};"));
+            self.line(depth + 1, format_args!("({owner})[cdt_index] = cdt_value;"));
+        }
+        self.line(depth, "}");
+    }
+}
+
+impl Emitter {
+    pub(super) fn item_read(item: Atom, name: &str) -> String {
+        match item {
+            Atom::String => format!("{name}.as_str()"),
+            Atom::Variant => format!("{name}.as_ref()"),
+            _ => format!("*{name}"),
         }
     }
 }

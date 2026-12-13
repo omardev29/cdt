@@ -99,3 +99,12 @@ fn check(source: &str, message: &str) {
         stderr(&response)
     );
 }
+
+#[test]
+fn compound_dictionary_assignment_checks_presence_before_rhs() {
+    let source = "func rhs() -> int:\n\tprintln(\"unexpected\")\n\treturn 1\nvar d: Dictionary[int, int] = {}\nd[1] += rhs()\n";
+    let run = Case::new(source).build_and_run(true);
+    assert_eq!(run.status.code(), Some(1));
+    assert!(run.stdout.is_empty());
+    assert!(stderr(&run).contains("key does not exist"));
+}
