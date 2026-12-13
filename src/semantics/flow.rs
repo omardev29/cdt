@@ -125,6 +125,26 @@ impl Checker<'_> {
             self.scopes.push(HashMap::new());
             let (pattern, coverage) = match &arm.pattern {
                 ast::Pattern::Wildcard => (ir::Pattern::Wildcard, None),
+                ast::Pattern::Null => {
+                    if !matches!(value.ty, Type::ClassRef(_, _, true)) {
+                        return Err(Diagnostic::new(
+                            arm.position,
+                            "case null requires a nullable class reference",
+                        ));
+                    }
+                    (ir::Pattern::Tag(Tag::None, None), Some(1))
+                }
+                ast::Pattern::Binding(binding)
+                    if let Type::ClassRef(id, dynamic, true) = value.ty
+                        && binding.ty == Type::ClassRef(id, dynamic, false) =>
+                {
+                    let symbol =
+                        self.pattern_binding(&binding.name, binding.ty, binding.position)?;
+                    (
+                        ir::Pattern::Tag(Tag::Some, Some(ir::PatternPayload::Binding(symbol))),
+                        Some(0),
+                    )
+                }
                 ast::Pattern::Binding(binding) => {
                     if matches!(value.ty, Type::Variant | Type::VariantView) {
                         if binding.ty == Type::Variant {

@@ -43,7 +43,43 @@ impl Checker<'_> {
                     .collect::<Result<_, Diagnostic>>()?;
                 Expression::new(position, Type::String, Kind::Interpolate(parts))
             }
+            Syntax::Assemble(id, fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|(slot, source)| {
+                        Ok((slot.clone(), self.expression(source, None, guaranteed)?))
+                    })
+                    .collect::<Result<_, Diagnostic>>()?;
+                Expression::new(position, Type::Class(*id), Kind::Assemble(*id, fields))
+            }
+            Syntax::DynIs(owner, id) => {
+                let owner = self.expression(owner, None, guaranteed)?;
+                Expression::new(position, Type::Bool, Kind::DynIs(Box::new(owner), *id))
+            }
+            Syntax::DynReceiver(owner, id) => {
+                let owner = self.expression(owner, None, guaranteed)?;
+                Expression::new(
+                    position,
+                    Type::Class(*id),
+                    Kind::DynReceiver(Box::new(owner), *id),
+                )
+            }
+            Syntax::Null => self.null_literal(context, position)?,
+            Syntax::Member(owner, name, args) => {
+                self.class_member(owner, name, args.as_deref(), position, guaranteed)?
+            }
             Syntax::Name(name) => {
+                if self.lookup(name).is_none() {
+                    if self.has_member(name) {
+                        return self.implicit_member(name, None, position, guaranteed);
+                    }
+                    if name == "self" && self.in_constructor() {
+                        return Err(Diagnostic::new(
+                            position,
+                            "an incomplete receiver cannot escape its constructor",
+                        ));
+                    }
+                }
                 if let Some(&(id, variant)) = self.constructors.get(name) {
                     let value = self.enum_constructor(id, variant, &[], position, guaranteed)?;
                     if context == Some(Type::Variant) {
@@ -74,17 +110,40 @@ impl Checker<'_> {
                 self.unary(position, *operator, operand, context, guaranteed)?
             }
             Syntax::Binary(left, operator, right) => {
-                self.binary(position, *operator, left, right, context, guaranteed)?
+                if let Some(value) = self.null_comparison(left, *operator, right, guaranteed) {
+                    value?
+                } else {
+                    self.binary(position, *operator, left, right, context, guaranteed)?
+                }
             }
             Syntax::Call(name, argument, types) => {
-                self.call_function(name, argument, types, position, guaranteed, context)?
+                if let Some(member) = name.strip_prefix("#method_")
+                    && let Some((owner, rest)) = argument.split_first()
+                    && self.class_receiver(&owner.value)
+                {
+                    return self.class_member(
+                        &owner.value,
+                        member,
+                        Some(rest),
+                        position,
+                        guaranteed,
+                    );
+                }
+                if self.lookup(name).is_none() && self.has_member(name) {
+                    self.implicit_member(name, Some(argument), position, guaranteed)?
+                } else {
+                    self.call_function(name, argument, types, position, guaranteed, context)?
+                }
             }
             Syntax::TextView(owner) => {
+                if self.class_receiver(owner) {
+                    return self.class_member(owner, "view", Some(&[]), position, guaranteed);
+                }
                 let value = self.expression(owner, None, guaranteed)?;
-                if !matches!(value.kind, Kind::Load(_)) {
+                if !matches!(value.kind, Kind::Load(_) | Kind::Field(..)) {
                     return Err(Diagnostic::new(
                         owner.position,
-                        "a text view requires a named owner",
+                        "a text view requires a named owner or field",
                     ));
                 }
                 match value.ty {
@@ -112,6 +171,14 @@ impl Checker<'_> {
                 self.dictionary_literal(pairs, position, context, guaranteed)?
             }
             Syntax::Collection(owner, op, args) => {
+                if self.class_receiver(owner) {
+                    let args: Vec<_> = args
+                        .iter()
+                        .cloned()
+                        .map(|value| crate::syntax::ast::Argument { name: None, value })
+                        .collect();
+                    return self.class_member(owner, op.name(), Some(&args), position, guaranteed);
+                }
                 self.collection_call(owner, *op, args, position, guaranteed)?
             }
             Syntax::Split(owner, cut) => {
@@ -139,20 +206,35 @@ impl Checker<'_> {
                 )
             }
             Syntax::TextAppend(owner, suffix) => {
-                let Syntax::Name(name) = &owner.kind else {
-                    return Err(Diagnostic::new(
-                        owner.position,
-                        "append() needs a named String",
-                    ));
-                };
-                let binding = self.binding(name, owner.position)?;
-                if !binding.mutable && !binding.parameter {
+                if self.class_receiver(owner) {
+                    return self.class_member(
+                        owner,
+                        "append",
+                        Some(&[crate::syntax::ast::Argument {
+                            name: None,
+                            value: *suffix.clone(),
+                        }]),
+                        position,
+                        guaranteed,
+                    );
+                }
+                if let Syntax::Name(name) = &owner.kind
+                    && let Some(binding) = self.lookup(name)
+                    && !binding.mutable
+                    && !binding.parameter
+                {
                     return Err(Diagnostic::new(
                         owner.position,
                         "append() needs an owner that can be modified",
                     ));
                 }
                 let owner = self.expect(owner, Type::String, guaranteed)?;
+                if !matches!(owner.kind, Kind::Load(_) | Kind::Field(..)) {
+                    return Err(Diagnostic::new(
+                        owner.position,
+                        "append() needs a named String or field",
+                    ));
+                }
                 let suffix = self.expect(suffix, Type::Str, guaranteed)?;
                 Expression::new(
                     position,
@@ -404,6 +486,7 @@ impl Checker<'_> {
             return Ok(binary(position, Type::Bool, operator, left, right));
         }
         if is_logical(operator) {
+            let condition = left;
             let left = self.expect(left, Type::Bool, guaranteed)?;
             let known = constants::boolean(&left);
             let skipped = match operator {
@@ -418,11 +501,17 @@ impl Checker<'_> {
                     Literal::Boolean(value),
                 ));
             }
+            let before = self.present_refs.clone();
+            if operator == And {
+                self.mark_present(condition, true);
+            }
             let right = self.expect(
                 right,
                 Type::Bool,
                 guaranteed && (known.is_some() || matches!(operator, Xor | Xnor)),
-            )?;
+            );
+            self.present_refs = before;
+            let right = right?;
             return Ok(binary(position, Type::Bool, operator, left, right));
         }
 
@@ -432,6 +521,38 @@ impl Checker<'_> {
         let separate_right = operator.is_shift() || operator == Power;
         let common = left_hint.or_else(|| (!separate_right).then(|| self.hint(right)).flatten());
         let left = self.expression(left, common, guaranteed)?;
+        if let Type::Class(id) = left.ty
+            && matches!(operator, Equal | NotEqual)
+        {
+            let (declaring, method) = self.classes.method(id, "equals").ok_or_else(|| {
+                Diagnostic::new(position, "class equality needs an equals method")
+            })?;
+            if method.result != Type::Bool
+                || method.parameters != [Type::Class(declaring)]
+                || method.private
+            {
+                return Err(Diagnostic::new(
+                    position,
+                    "class equality needs a public equals(other: Class) -> bool",
+                ));
+            }
+            let name = super::classes::specialized_symbol(&method.symbol, declaring, id);
+            let result = self.call_member(
+                &name,
+                left,
+                &[crate::syntax::ast::Argument {
+                    name: None,
+                    value: right.clone(),
+                }],
+                position,
+                guaranteed,
+            )?;
+            return Ok(if operator == NotEqual {
+                Expression::new(position, Type::Bool, Kind::Unary(Not, Box::new(result)))
+            } else {
+                result
+            });
+        }
         let right = self.expression(
             right,
             if separate_right {

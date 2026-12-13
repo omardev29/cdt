@@ -48,6 +48,13 @@ fn check_block(
             | S::Throw(value) => {
                 check_expression(value, &locals, bounds)?;
             }
+            S::AssignMember(owner, _, _, value) => {
+                check_expression(owner, &locals, bounds)?;
+                check_expression(value, &locals, bounds)?;
+            }
+            S::Declare(name, ty) => {
+                locals.insert(name.clone(), *ty);
+            }
             S::AssignIndex {
                 owner,
                 index,
@@ -157,6 +164,29 @@ fn check_expression(
     let check = |value| check_expression(value, locals, bounds);
     let known = match &value.kind {
         E::Name(name) => locals.get(name).copied(),
+        E::Null => None,
+        E::DynIs(owner, _) => {
+            check(owner)?;
+            Some(Type::Bool)
+        }
+        E::DynReceiver(owner, id) => {
+            check(owner)?;
+            Some(Type::Class(*id))
+        }
+
+        E::Member(owner, _, args) => {
+            check(owner)?;
+            for arg in args.iter().flatten() {
+                check(&arg.value)?;
+            }
+            None
+        }
+        E::Assemble(id, fields) => {
+            for (_, value) in fields {
+                check(value)?;
+            }
+            Some(Type::Class(*id))
+        }
         E::Unary(op, inner) => {
             let ty = check(inner)?;
             if let Some(Type::Generic(index)) = ty {

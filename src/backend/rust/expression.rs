@@ -7,6 +7,82 @@ use super::Emitter;
 impl Emitter {
     pub fn expression(&mut self, expression: &Expression) -> String {
         match &expression.kind {
+            ExpressionKind::Field(owner, field) => format!("({}).{field}", self.expression(owner)),
+            ExpressionKind::Assemble(id, fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|(field, value)| format!("{field}: {}", self.expression(value)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("CdtClass{id} {{ {fields} }}")
+            }
+            ExpressionKind::DynIs(owner, id) => {
+                let Type::ClassRef(base, true, false) = owner.ty else {
+                    unreachable!()
+                };
+                format!(
+                    "matches!({}, CdtDyn{base}::V{id}(_))",
+                    self.expression(owner)
+                )
+            }
+            ExpressionKind::DynReceiver(owner, id) => {
+                let Type::ClassRef(base, true, false) = owner.ty else {
+                    unreachable!()
+                };
+                format!(
+                    "(*match {} {{ CdtDyn{base}::V{id}(value) => value, #[allow(unreachable_patterns)] _ => unreachable!() }})",
+                    self.expression(owner)
+                )
+            }
+            ExpressionKind::Null => "None".into(),
+            ExpressionKind::BorrowClass(value) => {
+                let source = self.expression(value);
+                let Type::ClassRef(id, dynamic, nullable) = expression.ty else {
+                    unreachable!()
+                };
+                let source = if dynamic {
+                    let Type::Class(concrete) = value.ty else {
+                        unreachable!()
+                    };
+                    format!("CdtDyn{id}::V{concrete}(&({source}))")
+                } else {
+                    format!("&({source})")
+                };
+                if nullable {
+                    format!("Some({source})")
+                } else {
+                    source
+                }
+            }
+            ExpressionKind::SameRef(left, right) => {
+                let Type::ClassRef(_, dynamic, nullable) = left.ty else {
+                    unreachable!()
+                };
+                let equal = if dynamic {
+                    "a.identity() == b.identity()"
+                } else {
+                    "std::ptr::eq(a, b)"
+                };
+                let left = self.expression(left);
+                let right = self.expression(right);
+                if nullable {
+                    format!(
+                        "match ({left}, {right}) {{ (Some(a), Some(b)) => {equal}, (None, None) => true, _ => false }}"
+                    )
+                } else {
+                    format!("{{ let a = {left}; let b = {right}; {equal} }}")
+                }
+            }
+            ExpressionKind::RefPresent(value) => format!("({}).is_some()", self.expression(value)),
+            ExpressionKind::RefValue(value) => {
+                let source = self.expression(value);
+                if matches!(value.ty, Type::ClassRef(_, _, true)) {
+                    format!("({source}).expect(\"checked non-null reference\")")
+                } else {
+                    format!("(*({source}))")
+                }
+            }
+
             ExpressionKind::Literal(literal) => literal_rust(literal, expression.ty),
             ExpressionKind::Native(op, values, stream) => {
                 self.library(*op, values, *stream, expression.ty)

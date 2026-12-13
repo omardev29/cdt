@@ -8,6 +8,7 @@ use super::{
     lexer::{Kind, Token},
 };
 
+mod classes;
 mod enums;
 mod flow;
 mod functions;
@@ -46,6 +47,8 @@ struct Parser {
     tokens: Tokens,
     function_names: std::collections::HashSet<String>,
     imported_names: std::collections::HashSet<String>,
+    class_types: std::collections::HashMap<String, usize>,
+    pending_classes: Vec<(super::ast::Path, usize)>,
     enum_types: std::collections::HashMap<String, usize>,
     type_variables: std::collections::HashMap<String, usize>,
     errors: Vec<Diagnostic>,
@@ -60,6 +63,15 @@ impl Parser {
                 _ => None,
             })
             .collect();
+        let class_types = tokens
+            .windows(2)
+            .filter_map(|pair| match (&pair[0].kind, &pair[1].kind) {
+                (Kind::Class, Kind::Identifier(name)) => {
+                    Some((name.clone(), pair[0].position.line))
+                }
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>();
         Self {
             function_names: tokens
                 .windows(2)
@@ -72,9 +84,12 @@ impl Parser {
             imported_names: enum_types
                 .keys()
                 .cloned()
+                .chain(class_types.keys().cloned())
                 .chain(["Path".into(), "Rng".into()])
                 .collect(),
             enum_types,
+            class_types,
+            pending_classes: Vec::new(),
             type_variables: Default::default(),
             errors: Vec::new(),
         }
@@ -130,9 +145,15 @@ impl Parser {
             return self.fixed_type();
         }
         let position = self.peek().position;
-        let name = self.name()?;
+        let mut name = self.name()?;
         if let Some(&id) = self.type_variables.get(&name) {
             return Ok(Type::Generic(id));
+        }
+        if name == "Ref" {
+            return self.reference_type();
+        }
+        if let Some(&id) = self.class_types.get(&name) {
+            return Ok(Type::Class(id));
         }
         if let Some(&id) = self.enum_types.get(&name) {
             return Ok(Type::Enum(id));
@@ -193,6 +214,37 @@ impl Parser {
             };
             self.expect(Kind::RightBracket, "expected ']' after type arguments")?;
             return Ok(ty);
+        }
+        if self.imported_names.contains(&name) || self.imported_names.contains("*") {
+            let start = name.clone();
+            self.qualified_tail(&mut name)?;
+            if name != start
+                || !matches!(
+                    name.as_str(),
+                    "File"
+                        | "Path"
+                        | "Rng"
+                        | "Variant"
+                        | "Range"
+                        | "bool"
+                        | "str"
+                        | "String"
+                        | "void"
+                        | "ConversionError"
+                        | "BoundsError"
+                ) && Number::from_name(&name).is_none()
+                    && crate::ir::StdError::from_name(&name).is_none()
+            {
+                let id = usize::MAX - self.pending_classes.len();
+                self.pending_classes.push((
+                    super::ast::Path {
+                        parts: name.split('.').map(str::to_owned).collect(),
+                        position,
+                    },
+                    id,
+                ));
+                return Ok(Type::Class(id));
+            }
         }
         match name.as_str() {
             "bool" => Ok(Type::Bool),
@@ -449,24 +501,37 @@ impl Parser {
                     None
                 };
                 if assign || compound.is_some() {
-                    let ExpressionKind::RangeIndex(owner, index) = value.kind else {
-                        return Err(Diagnostic::new(
-                            value.position,
-                            "expected an indexed assignment destination",
-                        ));
-                    };
-                    StatementKind::AssignIndex {
-                        compound,
-                        owner: *owner,
-                        index: *index,
-                        value: self.expression(0)?,
+                    match value.kind {
+                        ExpressionKind::RangeIndex(owner, index) => StatementKind::AssignIndex {
+                            compound,
+                            owner: *owner,
+                            index: *index,
+                            value: self.expression(0)?,
+                        },
+                        ExpressionKind::Member(owner, name, None) => {
+                            StatementKind::AssignMember(owner, name, compound, self.expression(0)?)
+                        }
+                        _ => {
+                            return Err(Diagnostic::new(
+                                value.position,
+                                "expected an indexed or field assignment destination",
+                            ));
+                        }
                     }
                 } else {
                     StatementKind::Discard(value)
                 }
             } else if (matches!(
                 name.as_str(),
-                "convert" | "range" | "len" | "Some" | "None" | "Ok" | "Err" | "String"
+                "convert"
+                    | "range"
+                    | "len"
+                    | "same_ref"
+                    | "Some"
+                    | "None"
+                    | "Ok"
+                    | "Err"
+                    | "String"
             ) || self.function_names.contains(&name)
                 || crate::ir::Native::lookup(&name).is_some()
                 || self.imported_names.contains(&name)
@@ -542,6 +607,10 @@ impl Parser {
             Kind::Identifier(name) => Expression {
                 position,
                 kind: ExpressionKind::Name(name),
+            },
+            Kind::Null => Expression {
+                position,
+                kind: ExpressionKind::Null,
             },
             Kind::True | Kind::False => Expression {
                 position,

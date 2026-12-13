@@ -1,3 +1,4 @@
+mod classes;
 mod collections;
 mod constants;
 mod effects;
@@ -17,10 +18,15 @@ use crate::{
     syntax::ast,
 };
 
-pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
+pub fn check(mut program: ast::Program) -> Result<ir::Program, Diagnostic> {
+    let classes = classes::Classes::prepare(&program.classes, &mut program.functions)?;
     generics::check_templates(&program.functions)?;
     let mut checker = Checker {
         result: program.result,
+        classes: &classes,
+        member: None,
+        present_refs: Default::default(),
+        dynamic_calls: Default::default(),
         scopes: vec![HashMap::new()],
         macros: program
             .macros
@@ -56,13 +62,20 @@ pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
     }
     checker.entry = false;
     checker.specialized_bodies(&program.functions, &mut functions)?;
+    for (id, function) in program.functions.iter().enumerate() {
+        if checker.dynamic_calls.contains(&function.name) {
+            functions.push(checker.lower_function(function, format!("fn_{id}"))?);
+        }
+    }
     effects::infer(&mut functions);
     ownership::check(&mut functions, &globals, &mut body)?;
+    classes.check_contracts(&program.functions, &functions)?;
     Ok(ir::Program {
         result: program.result,
         globals,
         functions,
         enums: enums::lower(&program.enums),
+        classes: classes.ir(),
         body,
     })
 }
@@ -80,6 +93,10 @@ struct Binding {
 
 #[derive(Clone)]
 struct Checker<'a> {
+    classes: &'a classes::Classes,
+    member: Option<(usize, Option<String>)>,
+    present_refs: std::collections::HashSet<String>,
+    dynamic_calls: std::collections::HashSet<String>,
     result: Type,
     scopes: Vec<HashMap<String, Binding>>,
     ended_bindings: HashMap<String, Position>,
@@ -135,7 +152,7 @@ impl Checker<'_> {
     }
 
     fn symbol(&mut self, name: &str) -> String {
-        let symbol = format!("{name}_{}", self.next_symbol);
+        let symbol = format!("{}_{}", name.trim_start_matches('#'), self.next_symbol);
         self.next_symbol += 1;
         symbol
     }
@@ -216,6 +233,7 @@ impl Checker<'_> {
                 }
                 let mut value = self.expression(initializer, declared, guaranteed)?;
                 if let Some(expected) = declared {
+                    value = self.reference_conversion(value, expected)?;
                     if *mutable && expected == Type::String && value.ty == Type::Str {
                         value = Expression::new(
                             value.position,
@@ -274,7 +292,41 @@ impl Checker<'_> {
                     value,
                 }
             }
+            Source::Declare(name, ty) => {
+                let symbol = self.symbol(name);
+                self.bind(
+                    name,
+                    Binding {
+                        declared: *ty,
+                        mutable: true,
+                        symbol: symbol.clone(),
+                        position,
+                        constant: None,
+                        global: false,
+                        parameter: false,
+                    },
+                    position,
+                )?;
+                Lowered::Declare { symbol, ty: *ty }
+            }
+            Source::AssignMember(owner, name, compound, value) => {
+                self.assign_member(owner, name, *compound, value, position, guaranteed)?
+            }
             Source::Assign { name, value } => {
+                if self.lookup(name).is_none() && self.has_member(name) {
+                    let owner = ast::Expression {
+                        position,
+                        kind: ast::ExpressionKind::Name("self".into()),
+                    };
+                    return Ok((
+                        ir::Statement {
+                            position,
+                            kind: self
+                                .assign_member(&owner, name, None, value, position, guaranteed)?,
+                        },
+                        false,
+                    ));
+                }
                 let binding = self.binding(name, position)?;
                 if !binding.mutable {
                     return Err(Diagnostic::new(
@@ -282,9 +334,11 @@ impl Checker<'_> {
                         format!("cannot assign to const binding '{name}'"),
                     ));
                 }
+                let value = self.expect(value, binding.declared, guaranteed)?;
+                self.present_refs.remove(&binding.symbol);
                 Lowered::Assign {
                     symbol: binding.symbol,
-                    value: self.expect(value, binding.declared, guaranteed)?,
+                    value,
                 }
             }
             Source::AssignIndex {
@@ -298,17 +352,25 @@ impl Checker<'_> {
                 let mut all_return = true;
                 let mut next_is_guaranteed = guaranteed;
                 let mut lowered = Vec::with_capacity(arms.len());
-                for (condition, body) in arms {
-                    let condition = self.expect(condition, Type::Bool, next_is_guaranteed)?;
+                let outer = self.present_refs.clone();
+                let mut preserved = outer.clone();
+                for (source, body) in arms {
+                    let condition = self.expect(source, Type::Bool, next_is_guaranteed)?;
                     let known = constants::boolean(&condition);
+                    let before_arm = self.present_refs.clone();
+                    self.mark_present(source, true);
                     let (body, body_returns) =
                         self.block(body, next_is_guaranteed && known == Some(true))?;
+                    preserved.retain(|name| self.present_refs.contains(name));
+                    self.present_refs = before_arm;
+                    self.mark_present(source, false);
                     all_return &= body_returns;
                     next_is_guaranteed &= known == Some(false);
                     lowered.push((condition, body));
                 }
                 let (alternative, alternative_returns) =
                     self.block(alternative, next_is_guaranteed)?;
+                self.present_refs.retain(|name| preserved.contains(name));
                 returns = all_return && alternative_returns;
                 Lowered::If {
                     arms: lowered,
@@ -316,13 +378,18 @@ impl Checker<'_> {
                 }
             }
             Source::While { condition, body } => {
-                let condition = self.expect(condition, Type::Bool, guaranteed)?;
+                self.invalidate_loop_refs(body);
+                let before_loop = self.present_refs.clone();
+                let source = condition;
+                let condition = self.expect(source, Type::Bool, guaranteed)?;
+                self.mark_present(source, true);
                 self.loops += 1;
                 let (body, _) = self.block(
                     body,
                     guaranteed && constants::boolean(&condition) == Some(true),
                 )?;
                 self.loops -= 1;
+                self.present_refs.retain(|name| before_loop.contains(name));
                 Lowered::While { condition, body }
             }
             Source::For {
@@ -334,6 +401,7 @@ impl Checker<'_> {
                 end,
                 body,
             } => {
+                self.invalidate_loop_refs(body);
                 let declared = declared
                     .map(|ty| self.resolve_type(ty, position))
                     .transpose()?;
@@ -536,6 +604,7 @@ impl Checker<'_> {
         guaranteed: bool,
     ) -> Result<Expression, Diagnostic> {
         let lowered = self.expression(value, Some(expected), guaranteed)?;
+        let lowered = self.reference_conversion(lowered, expected)?;
         require_type(value.position, lowered.ty, expected)?;
         Ok(lowered)
     }

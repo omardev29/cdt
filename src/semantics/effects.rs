@@ -53,6 +53,11 @@ fn block(body: &[Statement], effects: &HashMap<String, Errors>) -> Errors {
             | S::Bind { value, .. }
             | S::Assign { value, .. }
             | S::Discard(value) => visit(value, effects, &mut errors),
+            S::Declare { .. } => {}
+            S::PutField(place, value) => {
+                visit(place, effects, &mut errors);
+                visit(value, effects, &mut errors);
+            }
             S::AssignIndex {
                 owner,
                 index,
@@ -121,7 +126,19 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
             errors.insert(ty);
             visit(value, effects, errors);
         }
-        E::Unary(_, value)
+        E::Assemble(_, fields) => {
+            for (_, value) in fields {
+                visit(value, effects, errors);
+            }
+        }
+        E::Null => {}
+        E::DynIs(value, _)
+        | E::DynReceiver(value, _)
+        | E::Field(value, _)
+        | E::BorrowClass(value)
+        | E::RefPresent(value)
+        | E::RefValue(value)
+        | E::Unary(_, value)
         | E::OwnText(value)
         | E::ShareText(value)
         | E::TextView(value)
@@ -129,7 +146,8 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
         | E::Convert { value, .. }
         | E::RangeMember(value, _)
         | E::Construct(_, Some(value)) => visit(value, effects, errors),
-        E::Binary(left, _, right)
+        E::SameRef(left, right)
+        | E::Binary(left, _, right)
         | E::TextAppend(left, right)
         | E::Split(left, right, _)
         | E::RangeIndex(left, right)

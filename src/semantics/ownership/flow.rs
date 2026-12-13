@@ -33,6 +33,7 @@ pub(super) struct Input<'a> {
 #[derive(Clone, Default, PartialEq, Eq)]
 struct State {
     moved: HashMap<String, Position>,
+    uninitialized: HashSet<String>,
     views: Views,
     mutable: HashSet<String>,
     writable_views: HashSet<String>,
@@ -54,6 +55,7 @@ impl State {
                 }
             }
             output.mutable.extend(state.mutable);
+            output.uninitialized.extend(state.uninitialized);
             output.writable_views.extend(state.writable_views);
             for (name, owners) in state.views {
                 output.views.entry(name).or_default().extend(owners);
@@ -192,12 +194,22 @@ impl Flow<'_> {
                 }
                 self.save_view(state, symbol, value);
             }
+            S::Declare { symbol, .. } => {
+                state.mutable.insert(symbol.clone());
+                state.uninitialized.insert(symbol.clone());
+            }
+            S::PutField(place, value) => {
+                self.expression(value, Consume, state, after, &[])?;
+                self.check_static_payload(value, state)?;
+                self.expression(place, Modify, state, after, &[])?;
+            }
             S::Assign { symbol, value } => {
                 self.expression(value, Consume, state, after, &[])?;
                 if value.ty.linear() || matches!(value.ty, Type::Fixed(..)) || exclusive(value.ty) {
                     self.check_loan(symbol, value.position, state, after, &[], Modify)?;
                 }
                 state.moved.remove(symbol);
+                state.uninitialized.remove(symbol);
                 self.save_view(state, symbol, value);
             }
             S::AssignIndex {
@@ -360,6 +372,11 @@ impl Flow<'_> {
                         Pattern::Binding(name) if borrowed(value.ty) => {
                             branch.views.insert(name.clone(), origins.clone());
                         }
+                        Pattern::Tag(_, Some(PatternPayload::Binding(name)))
+                            if borrowed(value.ty) =>
+                        {
+                            branch.views.insert(name.clone(), origins.clone());
+                        }
                         Pattern::Pair(symbols)
                         | Pattern::Tag(_, Some(PatternPayload::Pair(symbols))) => {
                             for symbol in symbols {
@@ -451,9 +468,18 @@ impl Flow<'_> {
             E::TextView(owner) | E::ArrayView(owner) | E::Split(owner, _, _) => match &owner.kind {
                 E::Load(name) => HashSet::from([Origin::Owner(name.clone())]),
                 E::Global(_) => HashSet::from([Origin::Static]),
+                E::Field(..) => self.origin(owner, state),
                 _ => HashSet::from([Origin::Unknown]),
             },
-            E::Propagate(value) => self.origin(value, state),
+            E::DynReceiver(value, _)
+            | E::Field(value, _)
+            | E::BorrowClass(value)
+            | E::RefValue(value)
+            | E::Propagate(value) => self.origin(value, state),
+            E::Construct(_, Some(source)) if matches!(value.ty, Type::ClassRef(..)) => {
+                self.origin(source, state)
+            }
+            E::Null => HashSet::from([Origin::Static]),
             E::Native(crate::ir::Native::Trim | crate::ir::Native::Split, args, _) => args
                 .iter()
                 .flat_map(|arg| self.origin(arg, state))
@@ -543,6 +569,16 @@ impl Flow<'_> {
         held: &[(String, UseMode)],
     ) -> Result<(), Diagnostic> {
         use UseMode::*;
+        if self.verify
+            && let E::Load(name) = &value.kind
+            && state.uninitialized.contains(name)
+        {
+            return Err(Diagnostic::new(
+                value.position,
+                "field is not initialized on every constructor path",
+            ));
+        }
+
         match &value.kind {
             E::Load(name)
                 if value.ty.linear()
@@ -616,6 +652,23 @@ impl Flow<'_> {
                 }
                 self.error_edge(state);
             }
+            E::RefValue(owner) | E::DynReceiver(owner, _)
+                if mode != Read && matches!(value.ty, Type::Class(_)) =>
+            {
+                if self.verify {
+                    return Err(Diagnostic::new(
+                        value.position,
+                        "a shared class reference cannot modify or consume its owner",
+                    ));
+                }
+                self.expression(owner, Read, state, after, held)?;
+            }
+            E::Assemble(_, fields) => {
+                for (_, item) in fields {
+                    self.expression(item, Consume, state, after, held)?;
+                    self.check_static_payload(item, state)?;
+                }
+            }
             E::TextAppend(owner, suffix) => {
                 self.expression(owner, Modify, state, after, held)?;
                 let mut held = held.to_vec();
@@ -648,7 +701,9 @@ impl Flow<'_> {
             }
             E::Construct(_, Some(payload)) => {
                 self.expression(payload, Consume, state, after, held)?;
-                self.check_static_payload(payload, state)?;
+                if !matches!(value.ty, Type::ClassRef(..)) {
+                    self.check_static_payload(payload, state)?;
+                }
             }
             E::Dictionary(pairs) => {
                 for (key, item) in pairs {

@@ -76,12 +76,12 @@ impl Parser {
                 ExpressionKind::RangeSearch(receiver, method, argument)
             }
             _ => {
-                return Err(
-                    Diagnostic::new(position, format!("unknown member '{name}'")).suggest(
-                        &name,
-                        ["start", "stop", "step", "count", "index", "view", "append"],
-                    ),
-                );
+                let arguments = if self.take_if(&Kind::LeftParen) {
+                    Some(self.call_arguments()?)
+                } else {
+                    None
+                };
+                ExpressionKind::Member(receiver, name, arguments)
             }
         };
         Ok(Expression { position, kind })

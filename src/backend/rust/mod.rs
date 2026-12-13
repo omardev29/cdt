@@ -47,6 +47,50 @@ pub fn emit(
         "#![allow(unused_variables, unused_mut, unused_parens, unused_labels, unreachable_code)]",
     );
     emitter.line(0, "");
+    for class in &program.classes {
+        emitter.line(
+            0,
+            format_args!("#[allow(dead_code)] struct CdtClass{} {{", class.id),
+        );
+        for (name, ty) in &class.fields {
+            let ty = rust_type(*ty).replace('&', "&'static ");
+            emitter.line(1, format_args!("{name}: {ty},"));
+        }
+        emitter.line(0, "}");
+        if !class.concrete.is_empty() {
+            emitter.line(
+                0,
+                format_args!(
+                    "#[allow(dead_code)] #[derive(Clone, Copy)] enum CdtDyn{}<'a> {{",
+                    class.id
+                ),
+            );
+            for descendant in &class.concrete {
+                emitter.line(1, format_args!("V{descendant}(&'a CdtClass{descendant}),"));
+            }
+            emitter.line(0, "}");
+            emitter.line(
+                0,
+                format_args!("#[allow(dead_code)] impl CdtDyn{}<'_> {{", class.id),
+            );
+            emitter.line(1, "fn identity(self) -> (usize, *const ()) {");
+            emitter.line(2, "match self {");
+            for descendant in &class.concrete {
+                emitter.line(3, format_args!("Self::V{descendant}(value) => ({descendant}, std::ptr::from_ref(value).cast()),"));
+            }
+            emitter.line(2, "}");
+            emitter.line(1, "}");
+            emitter.line(0, "}");
+        } else {
+            emitter.line(
+                0,
+                format_args!(
+                    "type CdtDyn{}<'a> = &'a std::convert::Infallible;",
+                    class.id
+                ),
+            );
+        }
+    }
     emitter.enums(program);
     emitter.functions(program);
     emitter.entry(program);
@@ -102,6 +146,19 @@ fn rust_type(ty: Type) -> String {
         Type::DictionaryIter(..) | Type::DictionaryItems(..) => "_".into(),
         Type::Variant => "Box<dyn std::any::Any>".into(),
         Type::VariantView => "&dyn std::any::Any".into(),
+        Type::Class(id) => format!("CdtClass{id}"),
+        Type::ClassRef(id, dynamic, nullable) => {
+            let inner = if dynamic {
+                format!("CdtDyn{id}<'_>")
+            } else {
+                format!("&CdtClass{id}")
+            };
+            if nullable {
+                format!("Option<{inner}>")
+            } else {
+                inner
+            }
+        }
         Type::Enum(id) => format!("CdtEnum{id}"),
         Type::Generic(_) => unreachable!("generic types are specialized before Rust emission"),
         Type::WritableSlice(item) => format!("&mut [{}]", rust_type(item.ty())),
@@ -188,6 +245,17 @@ impl Emitter {
             StatementKind::Assign { symbol, value } => {
                 let value = self.expression(value);
                 self.line(depth, format_args!("v_{symbol} = {value};"));
+            }
+            StatementKind::Declare { symbol, ty } => {
+                self.line(
+                    depth,
+                    format_args!("let mut v_{symbol}: {};", rust_type(*ty)),
+                );
+            }
+            StatementKind::PutField(place, value) => {
+                let value = self.expression(value);
+                let place = self.expression(place);
+                self.line(depth, format_args!("{place} = {value};"));
             }
             StatementKind::AssignIndex {
                 owner,

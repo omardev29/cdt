@@ -105,6 +105,15 @@ impl<'a> Evaluator<'a> {
             | Kind::Collection(..)
             | Kind::PackVariant(..)
             | Kind::TextAppend(..)
+            | Kind::SameRef(..)
+            | Kind::DynIs(..)
+            | Kind::DynReceiver(..)
+            | Kind::Field(..)
+            | Kind::Assemble(..)
+            | Kind::Null
+            | Kind::BorrowClass(..)
+            | Kind::RefPresent(..)
+            | Kind::RefValue(..)
             | Kind::Construct(..) => return None,
         };
         if let Integer(value) = result

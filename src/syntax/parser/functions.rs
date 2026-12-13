@@ -19,12 +19,29 @@ impl Parser {
             exported_values: Default::default(),
             functions: Vec::new(),
             enums: Vec::new(),
+            classes: Vec::new(),
+            class_types: Vec::new(),
             macros: Vec::new(),
             body: Vec::new(),
         };
         let mut main = false;
         while self.peek().kind != Kind::End {
             let exported = self.take_if(&Kind::Export);
+            if matches!(self.peek().kind, Kind::Class | Kind::Abstract) {
+                let class = self.class(exported)?;
+                if program
+                    .classes
+                    .iter()
+                    .any(|previous| previous.name == class.name)
+                {
+                    return Err(Diagnostic::new(
+                        class.position,
+                        "duplicate class declaration",
+                    ));
+                }
+                program.classes.push(class);
+                continue;
+            }
             if self.peek().kind == Kind::Enum {
                 let enumeration = self.enumeration(exported)?;
                 if program
@@ -64,7 +81,7 @@ impl Parser {
                 ));
             }
             if self.peek().kind == Kind::Func {
-                let function = self.function(exported)?;
+                let function = self.function(exported, false)?;
                 if function.name == "main" {
                     if script
                         || module
@@ -129,10 +146,15 @@ impl Parser {
                 "an executable requires 'func main() -> void:'",
             ));
         }
+        program.class_types = std::mem::take(&mut self.pending_classes);
         Ok(program)
     }
 
-    fn function(&mut self, exported: bool) -> Result<Function, Diagnostic> {
+    pub(super) fn function(
+        &mut self,
+        exported: bool,
+        abstract_method: bool,
+    ) -> Result<Function, Diagnostic> {
         let position = self.tokens.next().unwrap().position;
         let name = self.name()?;
         let generics = self.generic_parameters()?;
@@ -189,11 +211,17 @@ impl Parser {
         }
         self.expect(Kind::Arrow, "expected '->' before the return type")?;
         let result = self.type_name()?;
-        let body = self.block()?;
+        let body = if abstract_method {
+            self.expect(Kind::Newline, "an abstract method has no body")?;
+            Vec::new()
+        } else {
+            self.block()?
+        };
         self.type_variables.clear();
         Ok(Function {
             generics,
             exported,
+            member: None,
             aliases: Vec::new(),
             name,
             position,

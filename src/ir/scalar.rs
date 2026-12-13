@@ -139,6 +139,8 @@ pub enum Type {
     Variant,
     VariantView,
     Enum(usize),
+    Class(usize),
+    ClassRef(usize, bool, bool),
     Generic(usize),
     Fixed(Atom, usize),
     WritableSlice(Atom),
@@ -184,6 +186,15 @@ impl fmt::Display for Type {
                 out.write_str("dictionary iterator")
             }
             Self::Variant | Self::VariantView => out.write_str("Variant"),
+            Self::Class(id) => write!(out, "class at declaration {id}"),
+            Self::ClassRef(id, dyn_view, nullable) => write!(
+                out,
+                "Ref[{}{}{}]{}",
+                if *dyn_view { "Dyn[" } else { "" },
+                Self::Class(*id),
+                if *dyn_view { "]" } else { "" },
+                if *nullable { "?" } else { "" }
+            ),
             Self::Enum(id) => write!(out, "enum at declaration {id}"),
             Self::Generic(id) => write!(out, "type parameter #{id}"),
             Self::Fixed(item, size) => write!(out, "[{item}; {size}]"),
@@ -257,6 +268,7 @@ pub enum Atom {
     Rng,
     Bytes,
     Enum(usize),
+    Class(usize),
     Generic(usize),
     String,
     Variant,
@@ -276,6 +288,7 @@ impl Atom {
             Self::ConversionError => Type::ConversionError,
             Self::BoundsError => Type::BoundsError,
             Self::Enum(id) => Type::Enum(id),
+            Self::Class(id) => Type::Class(id),
             Self::Generic(id) => Type::Generic(id),
             Self::String => Type::String,
             Self::Variant => Type::Variant,
@@ -305,6 +318,7 @@ impl Type {
             Self::ConversionError => Atom::ConversionError,
             Self::BoundsError => Atom::BoundsError,
             Self::Enum(id) => Atom::Enum(id),
+            Self::Class(id) => Atom::Class(id),
             Self::Generic(id) => Atom::Generic(id),
             Self::String => Atom::String,
             Self::Variant => Atom::Variant,
@@ -333,6 +347,7 @@ impl Type {
                 | Self::File
                 | Self::Path
                 | Self::Rng
+                | Self::Class(_)
         )
     }
 
@@ -348,7 +363,9 @@ impl Type {
 
     pub fn equatable(self) -> bool {
         match self {
-            Self::Variant
+            Self::Class(_)
+            | Self::ClassRef(..)
+            | Self::Variant
             | Self::VariantView
             | Self::DictionaryIter(..)
             | Self::DictionaryItems(..)

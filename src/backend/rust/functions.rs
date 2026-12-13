@@ -39,7 +39,11 @@ impl Emitter {
                     } else {
                         let storage = rust_type(*ty);
                         let ty = match *ty {
-                            Type::Str | Type::Slice(_) => {
+                            Type::ClassRef(_, true, _) if !lifetime.is_empty() => {
+                                storage.replace("'_", lifetime.trim())
+                            }
+                            Type::ClassRef(_, true, _) => storage,
+                            Type::Str | Type::Slice(_) | Type::ClassRef(..) => {
                                 storage.replacen('&', &format!("&{lifetime}"), 1)
                             }
                             _ => storage.replace('&', "&'static "),
@@ -54,8 +58,10 @@ impl Emitter {
             } else {
                 "'static"
             };
-            let result =
-                rust_type(function.result).replacen('&', &format!("&{result_lifetime} "), 1);
+            let result = rust_type(function.result)
+                .replace("'_ ", result_lifetime)
+                .replace("'_>", &format!("{result_lifetime}>"))
+                .replacen('&', &format!("&{result_lifetime} "), 1);
             let generic = if function.return_origin.is_some() {
                 "<'a>"
             } else {

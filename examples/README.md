@@ -1,11 +1,12 @@
 # Learn C∆ by example
 
-These 60 programs run with cdt 0.8. Read [Hello world](hello.cdt) first, then pick the topic you want to explore.
+These 62 programs run with cdt 0.9. Read [Hello world](hello.cdt) first, then pick the topic you want to explore.
 
 | Topic | What to look at |
 | --- | --- |
 | [Basics](basics/) | Typed variables, literals, arithmetic, booleans, bit masks, branches, loops, ranges, and platform selection |
 | [Functions](functions/) | Named and default arguments, variadic slices, generics, recursion, inferred loans, and typed errors |
+| [Classes](classes/) | Value classes, properties, inheritance, and nullable polymorphic views |
 | [Collections](collections/) | Dynamic and fixed arrays, disjoint slices, ordered dictionaries, variants, enums, and lazy ranges |
 | [Text](text/) | Interpolation, borrowed views, trimming, splitting, UTF-8 lengths, searches, and parsing |
 | [Console and files](files/) | Typed input, output streams, paths, text and byte I/O, file handles, and recoverable errors |

@@ -10,4 +10,5 @@ cargo test --frozen --test language -- --exact \
     pass::ownership::splits_and_writes_two_disjoint_regions \
     pass::ranges::slices_forward_and_backward_as_lazy_ranges \
     pass::collections::accepts_explicit_type_arguments \
-    pass::library::interpolates_nested_strings_and_literal_braces
+    pass::library::interpolates_nested_strings_and_literal_braces \
+    pass::classes::abstract_and_dynamic_dispatch

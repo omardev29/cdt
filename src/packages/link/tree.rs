@@ -128,6 +128,11 @@ fn block(
                 visit(name, statement.position, &symbols, &locals, false)?;
                 expression(value, &symbols, &locals, visit)?;
             }
+            S::AssignMember(owner, _, _, value) => {
+                expression(owner, &symbols, &locals, visit)?;
+                expression(value, &symbols, &locals, visit)?;
+            }
+            S::Declare(..) => {}
             S::AssignIndex {
                 owner,
                 index,
@@ -226,13 +231,27 @@ fn expression(
 ) -> Result<(), Diagnostic> {
     match &mut value.kind {
         E::Name(name) => visit(name, value.position, symbols, locals, false)?,
+        E::Member(owner, _, arguments) => {
+            expression(owner, symbols, locals, visit)?;
+            for item in arguments.iter_mut().flatten() {
+                expression(&mut item.value, symbols, locals, visit)?;
+            }
+        }
+        E::Assemble(_, fields) => {
+            for (_, value) in fields {
+                expression(value, symbols, locals, visit)?;
+            }
+        }
+        E::Null => {}
         E::Call(name, arguments, _) => {
             visit(name, value.position, symbols, locals, true)?;
             for item in arguments {
                 expression(&mut item.value, symbols, locals, visit)?;
             }
         }
-        E::Unary(_, value)
+        E::DynIs(value, _)
+        | E::DynReceiver(value, _)
+        | E::Unary(_, value)
         | E::TextView(value)
         | E::Convert { value, .. }
         | E::Propagate(value)

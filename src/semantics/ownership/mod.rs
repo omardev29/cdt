@@ -139,6 +139,7 @@ pub(super) fn borrowed(ty: Type) -> bool {
     matches!(
         ty,
         Type::Str
+            | Type::ClassRef(..)
             | Type::VariantView
             | Type::DictionaryIter(..)
             | Type::DictionaryItems(..)

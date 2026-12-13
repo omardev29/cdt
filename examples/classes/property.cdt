@@ -1,0 +1,13 @@
+// Accessors validate updates while the class owns the backing value.
+class Score:
+	var points: int = 0:
+		get:
+			return points
+		set(value):
+			points = value if value >= 0 else 0
+
+func main() -> void:
+	auto score = Score.new()
+	score.points = 7
+	score.points += 2
+	println(score.points)

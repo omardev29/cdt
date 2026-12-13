@@ -63,6 +63,24 @@ pub(super) fn direct<'a>(
                 );
             }
         }
+        E::Assemble(_, fields) => {
+            for (_, value) in fields {
+                walk(value, Consume);
+            }
+        }
+        E::Field(owner, _) => walk(
+            owner,
+            if mode == Consume && !value.ty.linear() {
+                Read
+            } else {
+                mode
+            },
+        ),
+        E::DynIs(value, _)
+        | E::DynReceiver(value, _)
+        | E::BorrowClass(value)
+        | E::RefPresent(value)
+        | E::RefValue(value) => walk(value, Read),
         E::Interpolate(values) => {
             for value in values {
                 walk(value, Read);
@@ -106,7 +124,10 @@ pub(super) fn direct<'a>(
         | E::ArrayView(value)
         | E::RangeMember(value, _) => walk(value, Read),
         E::Construct(_, Some(value)) => walk(value, Consume),
-        E::Binary(left, _, right) | E::RangeIndex(left, right) | E::RangeSearch(left, _, right) => {
+        E::SameRef(left, right)
+        | E::Binary(left, _, right)
+        | E::RangeIndex(left, right)
+        | E::RangeSearch(left, _, right) => {
             walk(left, Read);
             walk(right, Read);
         }
@@ -121,7 +142,7 @@ pub(super) fn direct<'a>(
                 walk(limit, Read);
             }
         }
-        E::Load(_) | E::Global(_) | E::Literal(_) | E::Construct(_, None) => {}
+        E::Null | E::Load(_) | E::Global(_) | E::Literal(_) | E::Construct(_, None) => {}
     }
 }
 
@@ -152,6 +173,11 @@ pub(super) fn block(
                 expression(value, Consume, modes, visit);
             }
             S::Discard(value) => expression(value, Read, modes, visit),
+            S::Declare { .. } => {}
+            S::PutField(place, value) => {
+                expression(value, Consume, modes, visit);
+                expression(place, Modify, modes, visit);
+            }
             S::AssignIndex {
                 owner,
                 index,

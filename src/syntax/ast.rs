@@ -14,6 +14,8 @@ pub struct Program {
     pub exported_values: std::collections::HashSet<String>,
     pub functions: Vec<Function>,
     pub enums: Vec<Enumeration>,
+    pub classes: Vec<Class>,
+    pub class_types: Vec<(Path, usize)>,
     pub macros: Vec<Macro>,
     pub body: Vec<Statement>,
 }
@@ -45,6 +47,8 @@ pub enum StatementKind {
         name: String,
         value: Expression,
     },
+    AssignMember(Box<Expression>, String, Option<Operator>, Expression),
+    Declare(String, Type),
     AssignIndex {
         compound: Option<crate::ir::Operator>,
         owner: Expression,
@@ -92,6 +96,11 @@ pub enum ExpressionKind {
     Boolean(bool),
     Text(String),
     Name(String),
+    Member(Box<Expression>, String, Option<Vec<Argument>>),
+    Assemble(usize, Vec<(String, Expression)>),
+    Null,
+    DynIs(Box<Expression>, usize),
+    DynReceiver(Box<Expression>, usize),
     Unary(Operator, Box<Expression>),
     Binary(Box<Expression>, Operator, Box<Expression>),
     Call(String, Vec<Argument>, Vec<Type>),
@@ -122,6 +131,7 @@ pub enum ExpressionKind {
 #[derive(Debug, Clone)]
 pub struct Function {
     pub exported: bool,
+    pub member: Option<(usize, Option<String>)>,
     pub aliases: Vec<String>,
     pub name: String,
     pub position: Position,
@@ -164,6 +174,7 @@ pub struct MatchArm {
 
 #[derive(Debug, Clone)]
 pub enum Pattern {
+    Null,
     Wildcard,
     Binding(PatternBinding),
     Boolean(bool),
@@ -232,4 +243,41 @@ pub enum Bound {
     Numeric,
     Integral,
     Equatable,
+}
+
+#[derive(Debug, Clone)]
+pub struct Class {
+    pub id: usize,
+    pub name: String,
+    pub position: Position,
+    pub exported: bool,
+    pub abstract_class: bool,
+    pub base: Option<String>,
+    pub fields: Vec<Field>,
+    pub methods: Vec<Method>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Field {
+    pub name: String,
+    pub position: Position,
+    pub ty: Type,
+    pub private: bool,
+    pub initial: Option<Expression>,
+    pub getter: Option<Accessor>,
+    pub setter: Option<Accessor>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Accessor {
+    Inline(Function),
+    Linked(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Method {
+    pub function: Function,
+    pub private: bool,
+    pub abstract_method: bool,
+    pub overrides: bool,
 }

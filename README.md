@@ -1,8 +1,8 @@
 # cdt
 
-`cdt` **0.8.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release implements the portable standard library milestone.
+`cdt` **0.9.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release adds value classes, properties, and borrowed polymorphic dispatch.
 
-- [Learn C∆ with 60 runnable examples](examples/README.md)
+- [Learn C∆ with 62 runnable examples](examples/README.md)
 - [C∆ 2027 draft standard](docs/standard-2027.md)
 - [Roadmap from cdt 0.1 to 1.0](ROADMAP.md)
 - [Repository rules](AGENT.md)
@@ -134,3 +134,21 @@ Indent source blocks with tabs. Generated release projects use one codegen
 unit, symbol stripping, and abort on Rust panic. Release uses Thin LTO at
 numeric optimization levels and fat LTO for `-Os` and `-Oz`. The library's
 services are called directly so the linker can discard unused services.
+
+
+## Classes and properties
+
+A class owns its fields. `Class.new(...)` evaluates field defaults and runs its
+optional `_init`. Class methods can address fields directly or through `self`.
+Use `private:` and `public:` at member indentation. An inline `get:` or
+`set(value):` can validate a property or compute its value. A property can also
+link to existing accessor methods.
+
+Classes can extend one base and override methods explicitly. Concrete calls
+use a statically resolved method. `Ref[C]` and `Ref[Dyn[C]]` are checked shared
+views in cdt 0.9. A trailing `?` makes a view nullable. Check for `null` or
+match both cases before accessing the view. Dynamic views carry the full
+concrete receiver without heap allocation.
+
+See the runnable [property](examples/classes/property.cdt) and
+[polymorphic view](examples/classes/polymorphic_view.cdt) examples.

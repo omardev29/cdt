@@ -65,6 +65,9 @@ impl Parser {
     }
 
     fn pattern(&mut self) -> Result<Pattern, Diagnostic> {
+        if self.take_if(&Kind::Null) {
+            return Ok(Pattern::Null);
+        }
         if self.take_if(&Kind::True) {
             return Ok(Pattern::Boolean(true));
         }

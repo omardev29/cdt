@@ -1,0 +1,18 @@
+// Borrow a concrete instance through an explicitly dynamic reference.
+abstract class Meter:
+	abstract func level() -> int
+
+class Counter extends Meter:
+	var count: int = 4
+
+	override func level() -> int:
+		return count
+
+func main() -> void:
+	auto counter = Counter.new()
+	var meter: Ref[Dyn[Meter]]? = counter
+	match meter:
+		case present: Ref[Dyn[Meter]]:
+			println(present.level())
+		case null:
+			println("No meter")

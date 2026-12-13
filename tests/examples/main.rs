@@ -35,6 +35,7 @@ macro_rules! example_io {
 }
 
 mod basics;
+mod classes;
 mod collections;
 mod files;
 mod functions;
@@ -54,6 +55,7 @@ fn every_example_has_a_test() {
     let mut expected = [
         FILES,
         basics::paths(),
+        classes::paths(),
         collections::paths(),
         files::paths(),
         functions::paths(),

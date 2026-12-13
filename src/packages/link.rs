@@ -1,4 +1,5 @@
 mod tree;
+mod types;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -29,9 +30,20 @@ pub(super) fn combine(mut modules: Vec<Module>) -> Result<ast::Program, Diagnost
             &mut HashSet::new(),
         )?;
     }
+    let class_ids: HashMap<_, _> = modules
+        .iter()
+        .enumerate()
+        .flat_map(|(index, module)| {
+            module
+                .program
+                .classes
+                .iter()
+                .map(move |class| (canonical(index, &class.name), class.id))
+        })
+        .collect();
     for (index, module) in modules.iter_mut().enumerate() {
         let symbols = imported(index, module, &surfaces)?;
-        rewrite(index, module, symbols)?;
+        rewrite(index, module, symbols, &class_ids)?;
     }
     let mut combined = modules.remove(0).program;
     let entry_globals = std::mem::take(&mut combined.globals);
@@ -39,6 +51,7 @@ pub(super) fn combine(mut modules: Vec<Module>) -> Result<ast::Program, Diagnost
         combined.globals.extend(module.program.globals);
         combined.functions.extend(module.program.functions);
         combined.enums.extend(module.program.enums);
+        combined.classes.extend(module.program.classes);
         combined.macros.extend(module.program.macros);
     }
     combined.globals.extend(entry_globals);
@@ -58,6 +71,24 @@ fn build_surfaces(modules: &mut [Module]) -> Result<Vec<Surface>, Diagnostic> {
     let mut surfaces = Vec::new();
     for (index, module) in modules.iter_mut().enumerate() {
         let mut surface = Surface::default();
+        for class in &module.program.classes {
+            for name in [class.name.clone(), format!("{}.new", class.name)] {
+                insert(
+                    &mut surface.internal,
+                    name.clone(),
+                    canonical(index, &name),
+                    class.position,
+                )?;
+                if class.exported {
+                    insert(
+                        &mut surface.public,
+                        name.clone(),
+                        canonical(index, &name),
+                        class.position,
+                    )?;
+                }
+            }
+        }
         for enumeration in &module.program.enums {
             for (variant, (name, _)) in enumeration.variants.iter().enumerate() {
                 let qualified = format!("{}.{name}", enumeration.name);
@@ -132,6 +163,14 @@ fn publish(
         let mut symbols = imported(index, module, surfaces)?;
         for (exported, path) in &module.program.using {
             let (alias, value) = using(&mut symbols, path)?;
+            if *exported && let Some(constructor) = symbols.get(&format!("{alias}.new")) {
+                insert(
+                    &mut surfaces[index].public,
+                    format!("{alias}.new"),
+                    constructor.clone(),
+                    path.position,
+                )?;
+            }
             if *exported
                 && surfaces[index]
                     .public
@@ -202,6 +241,14 @@ fn imported(index: usize, module: &Module, surfaces: &[Surface]) -> Result<Names
                 symbol.clone(),
                 source.path.position,
             )?;
+            if let Some(constructor) = visible.get(&format!("{member}.new")) {
+                insert(
+                    &mut names,
+                    format!("{alias}.new"),
+                    constructor.clone(),
+                    source.path.position,
+                )?;
+            }
         } else {
             let alias = match &source.alias {
                 ImportAlias::Star => None,
@@ -307,10 +354,18 @@ fn using(names: &mut Names, path: &ast::Path) -> Result<(String, String), Diagno
     })?;
     let name = path.parts.last().unwrap().clone();
     insert(names, name.clone(), value.clone(), path.position)?;
+    if let Some(constructor) = names.get(&format!("{qualified}.new")).cloned() {
+        insert(names, format!("{name}.new"), constructor, path.position)?;
+    }
     Ok((name, value))
 }
 
-fn rewrite(index: usize, module: &mut Module, imports: Names) -> Result<(), Diagnostic> {
+fn rewrite(
+    index: usize,
+    module: &mut Module,
+    imports: Names,
+    class_ids: &HashMap<String, usize>,
+) -> Result<(), Diagnostic> {
     let mut names = imports;
     for definition in &module.program.macros {
         insert(
@@ -356,8 +411,61 @@ fn rewrite(index: usize, module: &mut Module, imports: Names) -> Result<(), Diag
         tree::rewrite_block(&mut function.body, &symbols, locals)?;
         function.name = canonical(index, &function.name);
     }
+    for class in &mut module.program.classes {
+        let symbols = with_using(class.position)?;
+        if let Some(base) = &mut class.base
+            && let Some(symbol) = symbols.get(base)
+        {
+            *base = symbol.clone();
+        }
+        let mut locals = HashSet::from(["self".to_owned(), "super".to_owned()]);
+        locals.extend(class.fields.iter().map(|field| field.name.clone()));
+        locals.extend(
+            class
+                .methods
+                .iter()
+                .map(|method| method.function.name.clone()),
+        );
+        let rewrite_method = |function: &mut ast::Function| -> Result<(), Diagnostic> {
+            for parameter in &mut function.parameters {
+                if let Some(default) = &mut parameter.default {
+                    tree::rewrite_expression(default, &symbols, &HashSet::new())?;
+                }
+            }
+            let mut method_locals = locals.clone();
+            method_locals.extend(function.parameters.iter().map(|param| param.name.clone()));
+            tree::rewrite_block(&mut function.body, &symbols, method_locals)
+        };
+        for method in &mut class.methods {
+            rewrite_method(&mut method.function)?;
+        }
+        for field in &mut class.fields {
+            if let Some(initial) = &mut field.initial {
+                tree::rewrite_expression(initial, &symbols, &locals)?;
+            }
+            for accessor in [&mut field.getter, &mut field.setter].into_iter().flatten() {
+                if let ast::Accessor::Inline(function) = accessor {
+                    rewrite_method(function)?;
+                }
+            }
+        }
+        class.name = canonical(index, &class.name);
+    }
     let symbols = with_using(module.program.position)?;
     tree::rewrite_block(&mut module.program.body, &symbols, HashSet::new())?;
+    let mut ids = HashMap::new();
+    for (path, pending) in &module.program.class_types {
+        let name = path.parts.join(".");
+        let symbols = with_using(path.position)?;
+        let id = symbols
+            .get(&name)
+            .and_then(|resolved| class_ids.get(resolved))
+            .ok_or_else(|| {
+                Diagnostic::new(path.position, format!("unknown class type '{name}'"))
+            })?;
+        ids.insert(*pending, *id);
+    }
+    types::program(&mut module.program, &ids);
     Ok(())
 }
 

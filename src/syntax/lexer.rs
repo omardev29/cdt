@@ -12,13 +12,19 @@ pub(super) fn quoted_width(text: &str, position: Position) -> Result<usize, Diag
 #[derive(Debug, PartialEq, Eq)]
 pub enum Kind {
     Identifier(String),
-    Reserved,
     Integer(u64),
     Float(String),
     Text(String),
     Interpolated(Vec<Part>),
     Func,
     Enum,
+    Class,
+    Extends,
+    Abstract,
+    Override,
+    Public,
+    Private,
+    Null,
     Import,
     Export,
     Using,
@@ -263,6 +269,13 @@ fn identifier(text: &str) -> Kind {
     match text {
         "func" => Kind::Func,
         "enum" => Kind::Enum,
+        "class" => Kind::Class,
+        "extends" => Kind::Extends,
+        "abstract" => Kind::Abstract,
+        "override" => Kind::Override,
+        "public" => Kind::Public,
+        "private" => Kind::Private,
+        "null" => Kind::Null,
         "import" => Kind::Import,
         "export" => Kind::Export,
         "using" => Kind::Using,
@@ -294,8 +307,6 @@ fn identifier(text: &str) -> Kind {
         "xor" => Kind::Operator(Operator::Xor),
         "xnor" => Kind::Operator(Operator::Xnor),
         "not" => Kind::Operator(Operator::Not),
-        "class" | "abstract" | "extends" | "override" | "private" | "public" | "self" | "super"
-        | "null" => Kind::Reserved,
         _ => Kind::Identifier(text.to_owned()),
     }
 }

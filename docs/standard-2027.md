@@ -247,6 +247,12 @@ A property declares `get:` and `set(value):` blocks after its typed declaration.
 
 A Rust backend can represent a base as a subobject and dispatch concrete calls statically. An explicit `Ref[Dyn[Base]]` is a borrowed dynamic view, representable as a trait object reference without allocating. The full receiver identity is retained for dynamic dispatch and the subobject provides inherited storage. Type-erased ownership needs explicit indirect storage under the language's supported ownership rules. Owning conversion from derived to base is restricted to preserve identity, destruction, and dispatch. Generic methods through a dynamic receiver remain outside the initial supported representation.
 
+### cdt 0.9 implementation
+
+cdt represents concrete instances as Rust structs with embedded base storage. A borrowed dynamic view uses a closed enum of references to the possible concrete descendants in the compiled graph. Its dispatch preserves the entire concrete receiver and uses no heap allocation. The initial reference implementation provides shared views. Concrete methods may mutate a named owner through the normal inferred exclusive receiver mode. Class reference payloads stored in fields, exclusive reference views, and generic methods through dynamic views are outside this first implementation. A class provides one method per member name in this release.
+
+Constructors initialize locals in base and field declaration order, then assemble the value. Class storage is unavailable as a complete receiver during that initialization. Constructor code can access initialized fields directly and an explicit `super._init(...)` must be its first statement. Field initializers write the backing slot. On typed early error, Rust releases the initialized locals, including an initialized base. A non-null pattern on a nullable reference binds a checked shared view.
+
 ## 8. Modules, exports, and packages
 
 A package has sources, a `cdt.toml` manifest, and dependency aliases. Module paths resolve relative to the package's source root. An entry file uses the nearest manifest found in its ancestor directories. The current directory is not an implicit module search path. The frontend registers top-level types and signatures before checking bodies. Functions and types can refer across module cycles. A cycle in value initialization is rejected with its dependency path.

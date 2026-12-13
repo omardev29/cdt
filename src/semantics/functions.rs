@@ -6,7 +6,7 @@ use crate::{
     syntax::ast,
 };
 
-use super::{Binding, Checker, constants, generics};
+use super::{Binding, Checker, constants, generics, require_type};
 
 pub(super) type Overloads<'a> = HashMap<&'a str, Vec<(usize, &'a ast::Function)>>;
 type CandidateScore = (bool, usize, usize, bool);
@@ -55,7 +55,7 @@ pub(super) fn register(functions: &[ast::Function]) -> Result<Overloads<'_>, Dia
     Ok(groups)
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     pub(super) fn function_bodies(
         &mut self,
         functions: &[ast::Function],
@@ -63,7 +63,9 @@ impl Checker<'_> {
         functions
             .iter()
             .enumerate()
-            .filter(|(_, function)| function.generics.is_empty())
+            .filter(|(_, function)| {
+                function.generics.is_empty() && !function.name.starts_with("#dyn")
+            })
             .map(|(id, function)| self.lower_function(function, format!("fn_{id}")))
             .collect()
     }
@@ -83,6 +85,8 @@ impl Checker<'_> {
         }
         self.scopes.push(HashMap::new());
         self.result = self.resolve_type(function.result, function.position)?;
+        self.member = function.member.clone();
+        self.present_refs.clear();
         let mut parameters = Vec::new();
         for parameter in &function.parameters {
             let symbol = self.symbol(&parameter.name);
@@ -112,6 +116,7 @@ impl Checker<'_> {
         let (body, returns) = self.statements(&function.body, true)?;
         self.scopes.pop();
         self.ended_bindings.clear();
+        self.member = None;
         if function.result != Type::Void && !returns {
             return Err(Diagnostic::new(
                 function.position,
@@ -183,6 +188,9 @@ impl Checker<'_> {
                 Self::pack_variant(payload)
             };
         }
+        if name == "same_ref" {
+            return self.same_ref(arguments, position, guaranteed);
+        }
         if name == "String" {
             let [argument] = arguments else {
                 return Err(Diagnostic::new(
@@ -206,6 +214,18 @@ impl Checker<'_> {
         if let Some(tag) = ir::Tag::from_name(name) {
             return self.construct(tag, arguments, position, guaranteed, context);
         }
+        if let Some(class) = name.strip_suffix(".new")
+            && self
+                .classes
+                .nodes
+                .values()
+                .any(|info| info.name == class && info.abstract_class)
+        {
+            return Err(Diagnostic::new(
+                position,
+                "an abstract class cannot be constructed",
+            ));
+        }
         let Some(overloads) = self.functions.get(name) else {
             if !types.is_empty() {
                 return Err(Diagnostic::new(
@@ -215,27 +235,65 @@ impl Checker<'_> {
             }
             return self.expand(name, arguments, position, guaranteed, context);
         };
+        self.call_overload(
+            name,
+            &overloads.clone(),
+            arguments,
+            CallSite {
+                types,
+                position,
+                guaranteed,
+                context,
+                receiver: None,
+            },
+        )
+    }
+
+    pub(super) fn call_member(
+        &mut self,
+        name: &str,
+        receiver: Expression,
+        arguments: &[ast::Argument],
+        position: Position,
+        guaranteed: bool,
+    ) -> Result<Expression, Diagnostic> {
+        let overloads = self.functions.get(name).ok_or_else(|| {
+            Diagnostic::new(position, "this method has no concrete implementation")
+        })?;
+        self.call_overload(
+            name,
+            &overloads.clone(),
+            arguments,
+            CallSite {
+                types: &[],
+                position,
+                guaranteed,
+                context: None,
+                receiver: Some(receiver),
+            },
+        )
+    }
+
+    fn call_overload(
+        &mut self,
+        name: &str,
+        overloads: &[(usize, &'a ast::Function)],
+        arguments: &[ast::Argument],
+        site: CallSite<'_>,
+    ) -> Result<Expression, Diagnostic> {
+        let position = site.position;
         let mut viable = Vec::new();
         let mut first_failure = None;
         for &(id, function) in overloads {
             let mut trial = self.clone();
-            match trial.candidate(
-                id,
-                function,
-                arguments,
-                CallSite {
-                    types,
-                    position,
-                    guaranteed,
-                    context,
-                },
-            ) {
+            match trial.candidate(id, function, arguments, site.clone()) {
                 Ok((score, value)) => viable.push((
                     score,
                     value,
                     trial.next_symbol,
                     function.position,
                     trial.pending,
+                    trial.dynamic_calls,
                 )),
                 Err(error) if first_failure.is_none() => first_failure = Some(error),
                 Err(_) => {}
@@ -249,9 +307,11 @@ impl Checker<'_> {
                     .with_note(viable[1].3, "equally ranked candidate"),
             );
         }
-        if let Some((_, expression, counter, _, pending)) = viable.into_iter().next() {
+        if let Some((_, expression, counter, _, pending, dynamic_calls)) = viable.into_iter().next()
+        {
             self.next_symbol = counter;
             self.pending = pending;
+            self.dynamic_calls = dynamic_calls;
             Ok(expression)
         } else {
             let error = first_failure.unwrap();
@@ -298,6 +358,7 @@ impl Checker<'_> {
             position,
             guaranteed,
             context,
+            receiver,
         } = site;
         let mut inferred = vec![None; function.generics.len()];
         if !types.is_empty() {
@@ -317,15 +378,27 @@ impl Checker<'_> {
         let mut fixed = vec![None; count];
         let mut tail = variadic.map(|_| Vec::new());
         let mut evaluated = Vec::new();
+        let offset = usize::from(receiver.is_some());
+        if let Some(value) = receiver {
+            require_type(position, value.ty, params[0].ty)?;
+            let temporary = self.symbol("receiver");
+            fixed[0] = Some(Expression::new(
+                position,
+                value.ty,
+                ExpressionKind::Load(temporary.clone()),
+            ));
+            evaluated.push((temporary, value));
+        }
         let mut named = false;
         let mut numeric_cost = 0;
         for (index, argument) in arguments.iter().enumerate() {
             let source = &argument.value;
             let destination = if let Some(name) = &argument.name {
                 named = true;
-                params[..count]
+                params[offset..count]
                     .iter()
                     .position(|p| p.name == *name)
+                    .map(|index| index + offset)
                     .ok_or_else(|| {
                         Diagnostic::new(source.position, format!("unknown named argument '{name}'"))
                     })?
@@ -335,7 +408,7 @@ impl Checker<'_> {
                     "positional arguments precede named arguments",
                 ));
             } else {
-                index
+                index + offset
             };
             let parameter = if destination < count {
                 if fixed[destination].is_some() {
@@ -440,9 +513,11 @@ fn default_numeric(expression: &ast::Expression) -> Option<Type> {
     }
 }
 
+#[derive(Clone)]
 struct CallSite<'a> {
     types: &'a [Type],
     position: Position,
     guaranteed: bool,
     context: Option<Type>,
+    receiver: Option<Expression>,
 }

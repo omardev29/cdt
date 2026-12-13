@@ -27,6 +27,7 @@ pub struct Program {
     pub globals: Vec<Statement>,
     pub functions: Vec<Function>,
     pub enums: Vec<Enumeration>,
+    pub classes: Vec<Class>,
     pub body: Vec<Statement>,
 }
 
@@ -47,6 +48,11 @@ pub enum StatementKind {
         symbol: String,
         value: Expression,
     },
+    Declare {
+        symbol: String,
+        ty: Type,
+    },
+    PutField(Expression, Expression),
     AssignIndex {
         previous: Option<String>,
         owner: Expression,
@@ -96,6 +102,15 @@ pub enum Literal {
 pub enum ExpressionKind {
     Literal(Literal),
     Load(String),
+    Field(Box<Expression>, String),
+    Assemble(usize, Vec<(String, Expression)>),
+    Null,
+    BorrowClass(Box<Expression>),
+    RefPresent(Box<Expression>),
+    SameRef(Box<Expression>, Box<Expression>),
+    DynIs(Box<Expression>, usize),
+    DynReceiver(Box<Expression>, usize),
+    RefValue(Box<Expression>),
     Global(String),
     Call {
         symbol: String,
@@ -277,6 +292,20 @@ impl CollectionOp {
         })
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Get => "get",
+            Self::Push => "push",
+            Self::Pop => "pop",
+            Self::Reserve => "reserve",
+            Self::Insert => "insert",
+            Self::Remove => "remove",
+            Self::Keys => "keys",
+            Self::Values => "values",
+            Self::Items => "items",
+        }
+    }
+
     pub fn mutates(self) -> bool {
         matches!(
             self,
@@ -292,4 +321,10 @@ impl CollectionOp {
 pub struct Enumeration {
     pub id: usize,
     pub variants: Vec<Vec<Type>>,
+}
+
+pub struct Class {
+    pub id: usize,
+    pub concrete: Vec<usize>,
+    pub fields: Vec<(String, Type)>,
 }
