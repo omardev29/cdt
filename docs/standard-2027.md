@@ -1,6 +1,6 @@
 # C∆ 2027 draft standard
 
-**Status: open draft.** C∆ is a statically typed language with explicit declaration types, ownership inference, and tab-indented blocks. cdt is its planned transpiler, with a Rust backend. This document consolidates the C∆ 2027 draft in English from the [Spanish design at revision cf2884d](https://github.com/omardev29/cdelta/tree/cf2884db4195336d8ad76fe923b0dc69680e55a3). Backend implementation notes and optional verification describe cdt capabilities. They are separate from the language conformance contract.
+**Status: open draft.** C∆ is a statically typed language with explicit declaration types, ownership inference, and tab-indented blocks. cdt is its planned transpiler, with a Rust backend. Backend implementation notes and optional verification describe cdt capabilities. They are separate from the language conformance contract.
 
 ## 1. Edition selection and compatibility
 
