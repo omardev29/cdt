@@ -1,6 +1,6 @@
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Number {
     I8,
     I16,
@@ -115,7 +115,7 @@ impl fmt::Display for Number {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Type {
     Number(Number),
     Bool,
@@ -123,6 +123,11 @@ pub enum Type {
     Range,
     Void,
     Conversion(Number),
+    ConversionError,
+    Error,
+    Slice(Atom),
+    Option(Atom),
+    Result(Atom, Atom),
 }
 
 impl Type {
@@ -145,11 +150,16 @@ impl fmt::Display for Type {
             Self::Range => out.write_str("Range"),
             Self::Void => out.write_str("void"),
             Self::Conversion(number) => write!(out, "Result[{number}, ConversionError]"),
+            Self::ConversionError => out.write_str("ConversionError"),
+            Self::Error => out.write_str("caught error"),
+            Self::Slice(item) => write!(out, "Slice[{item}]"),
+            Self::Option(item) => write!(out, "Option[{item}]"),
+            Self::Result(ok, err) => write!(out, "Result[{ok}, {err}]"),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Operator {
     Add,
     Subtract,
@@ -196,5 +206,48 @@ impl Operator {
 
     pub fn is_shift(self) -> bool {
         matches!(self, Self::ShiftLeft | Self::ShiftRight)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Atom {
+    ConversionError,
+    Number(Number),
+    Bool,
+    Str,
+    Range,
+    Void,
+}
+
+impl Atom {
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Number(number) => Type::Number(number),
+            Self::ConversionError => Type::ConversionError,
+            Self::Bool => Type::Bool,
+            Self::Str => Type::Str,
+            Self::Range => Type::Range,
+            Self::Void => Type::Void,
+        }
+    }
+}
+
+impl fmt::Display for Atom {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.ty().fmt(out)
+    }
+}
+
+impl Type {
+    pub fn atom(self) -> Option<Atom> {
+        Some(match self {
+            Self::Number(number) => Atom::Number(number),
+            Self::ConversionError => Atom::ConversionError,
+            Self::Bool => Atom::Bool,
+            Self::Str => Atom::Str,
+            Self::Range => Atom::Range,
+            Self::Void => Atom::Void,
+            _ => return None,
+        })
     }
 }

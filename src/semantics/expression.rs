@@ -34,9 +34,13 @@ impl Checker<'_> {
             }
             Syntax::Name(name) => {
                 let binding = self.binding(name, position)?;
-                let kind = binding
-                    .constant
-                    .map_or(Kind::Load(binding.symbol), Kind::Literal);
+                let kind = if let Some(constant) = binding.constant {
+                    Kind::Literal(constant)
+                } else if binding.global {
+                    Kind::Global(binding.symbol)
+                } else {
+                    Kind::Load(binding.symbol)
+                };
                 Expression::new(position, binding.declared, kind)
             }
             Syntax::Unary(operator, operand) => {
@@ -46,7 +50,7 @@ impl Checker<'_> {
                 self.binary(position, *operator, left, right, context, guaranteed)?
             }
             Syntax::Call(name, argument) => {
-                self.expand(name, argument, position, guaranteed, context)?
+                self.call_function(name, argument, position, guaranteed, context)?
             }
             Syntax::Range(arguments) => {
                 self.require_prelude("range", position)?;
@@ -69,7 +73,10 @@ impl Checker<'_> {
                 if matches!(member, RangeMember::Length) {
                     self.require_prelude("len", position)?;
                 }
-                let value = self.expect(value, Type::Range, guaranteed)?;
+                let value = self.expression(value, None, guaranteed)?;
+                if !(matches!(member, RangeMember::Length) && matches!(value.ty, Type::Slice(_))) {
+                    require_type(value.position, value.ty, Type::Range)?;
+                }
                 Expression::new(
                     position,
                     Type::INT,
@@ -77,11 +84,17 @@ impl Checker<'_> {
                 )
             }
             Syntax::RangeIndex(value, index) => {
-                let value = self.expect(value, Type::Range, guaranteed)?;
+                let value = self.expression(value, None, guaranteed)?;
+                let item = if let Type::Slice(item) = value.ty {
+                    item.ty()
+                } else {
+                    require_type(value.position, value.ty, Type::Range)?;
+                    Type::INT
+                };
                 let index = self.expect(index, Type::INT, guaranteed)?;
                 Expression::new(
                     position,
-                    Type::INT,
+                    item,
                     Kind::RangeIndex(Box::new(value), Box::new(index)),
                 )
             }
@@ -173,17 +186,12 @@ impl Checker<'_> {
             }
             Syntax::Propagate(value) => {
                 let value = self.expression(value, None, guaranteed)?;
-                let Type::Conversion(target) = value.ty else {
-                    return Err(Diagnostic::new(
-                        position,
-                        "'?' expects a checked conversion result in cdt 0.3",
-                    ));
+                let target = match value.ty {
+                    Type::Conversion(number) => Type::Number(number),
+                    Type::Result(ok, _) => ok.ty(),
+                    _ => return Err(Diagnostic::new(position, "'?' expects a Result value")),
                 };
-                Expression::new(
-                    position,
-                    Type::Number(target),
-                    Kind::Propagate(Box::new(value)),
-                )
+                Expression::new(position, target, Kind::Propagate(Box::new(value)))
             }
         };
         Ok(expression)

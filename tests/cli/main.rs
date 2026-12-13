@@ -113,7 +113,7 @@ fn rejects_missing_int_return_and_script_entry_conflict() {
     let manual = Case::new("func main() -> void:\n\tprintln(1)\n");
     assert!(
         stderr(&manual.cdt(&["--script", "program.cdt"]))
-            .contains("function declaration is not supported")
+            .contains("main must be unique, parameterless")
     );
 }
 

@@ -2,7 +2,7 @@
 
 mod scalar;
 
-pub use scalar::{Number, Operator, Type};
+pub use scalar::{Atom, Number, Operator, Type};
 
 #[derive(Clone, Copy, Debug)]
 pub enum RangeMember {
@@ -23,6 +23,7 @@ use crate::diagnostics::Position;
 pub struct Program {
     pub result: Type,
     pub globals: Vec<Statement>,
+    pub functions: Vec<Function>,
     pub body: Vec<Statement>,
 }
 
@@ -35,6 +36,7 @@ pub enum StatementKind {
     Bind {
         symbol: String,
         mutable: bool,
+        global: bool,
         value: Expression,
     },
     Assign {
@@ -61,6 +63,9 @@ pub enum StatementKind {
         body: Vec<Statement>,
     },
     Return(Option<Expression>),
+    Throw(Expression),
+    Try(Vec<Statement>, Vec<Catch>),
+    Match(Expression, Vec<MatchArm>),
     Break,
     Continue,
 }
@@ -84,6 +89,13 @@ pub enum Literal {
 pub enum ExpressionKind {
     Literal(Literal),
     Load(String),
+    Global(String),
+    Call {
+        symbol: String,
+        evaluated: Vec<(String, Expression)>,
+        fixed: Vec<Expression>,
+        variadic: Option<Vec<Expression>>,
+    },
     Unary(Operator, Box<Expression>),
     Binary(Box<Expression>, Operator, Box<Expression>),
     Scoped {
@@ -102,6 +114,7 @@ pub enum ExpressionKind {
         checked: bool,
     },
     Propagate(Box<Expression>),
+    Construct(Tag, Option<Box<Expression>>),
     Range(Vec<Expression>),
     RangeMember(Box<Expression>, RangeMember),
     RangeIndex(Box<Expression>, Box<Expression>),
@@ -117,4 +130,61 @@ impl Expression {
     pub fn literal(position: Position, ty: Type, value: Literal) -> Self {
         Self::new(position, ty, ExpressionKind::Literal(value))
     }
+}
+
+pub struct Function {
+    pub symbol: String,
+    pub result: Type,
+    pub errors: Vec<Type>,
+    pub position: Position,
+    pub parameters: Vec<(String, Type)>,
+    pub body: Vec<Statement>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Tag {
+    Some,
+    None,
+    Ok,
+    Err,
+}
+
+impl Tag {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "Some" => Self::Some,
+            "None" => Self::None,
+            "Ok" => Self::Ok,
+            "Err" => Self::Err,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Some => "Some",
+            Self::None => "None",
+            Self::Ok => "Ok",
+            Self::Err => "Err",
+        }
+    }
+}
+
+pub struct Catch {
+    pub symbol: String,
+    pub ty: Option<Type>,
+    pub body: Vec<Statement>,
+}
+
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expression>,
+    pub body: Vec<Statement>,
+}
+
+pub enum Pattern {
+    Wildcard,
+    Binding(String),
+    Boolean(bool),
+    Tag(Tag, Option<String>),
 }

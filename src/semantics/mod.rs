@@ -1,5 +1,8 @@
 mod constants;
+mod effects;
 mod expression;
+mod flow;
+mod functions;
 
 use std::collections::HashMap;
 
@@ -21,8 +24,16 @@ pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
         next_symbol: 0,
         loops: 0,
         ended_bindings: HashMap::new(),
+        functions: functions::register(&program.functions)?,
+        module_initializers: true,
+        entry: false,
     };
     let (globals, _) = checker.statements(&program.globals, true)?;
+    checker.module_initializers = false;
+    let mut functions = checker.function_bodies(&program.functions)?;
+    effects::infer(&mut functions);
+    checker.entry = true;
+    checker.result = program.result;
     let (body, returns) = if program.script {
         checker.statements(&program.body, true)?
     } else {
@@ -37,6 +48,7 @@ pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
     Ok(ir::Program {
         result: program.result,
         globals,
+        functions,
         body,
     })
 }
@@ -48,8 +60,10 @@ struct Binding {
     symbol: String,
     position: Position,
     constant: Option<Literal>,
+    global: bool,
 }
 
+#[derive(Clone)]
 struct Checker<'a> {
     result: Type,
     scopes: Vec<HashMap<String, Binding>>,
@@ -57,6 +71,9 @@ struct Checker<'a> {
     macros: HashMap<&'a str, &'a ast::Macro>,
     next_symbol: usize,
     loops: usize,
+    functions: functions::Overloads<'a>,
+    module_initializers: bool,
+    entry: bool,
 }
 
 impl Checker<'_> {
@@ -193,6 +210,7 @@ impl Checker<'_> {
                     })?;
                     value = Expression::literal(value.position, value.ty, literal);
                 }
+                let global = self.module_initializers && constant.is_none();
                 let symbol = self.symbol(name);
                 self.bind(
                     name,
@@ -202,10 +220,12 @@ impl Checker<'_> {
                         symbol: symbol.clone(),
                         position: *name_position,
                         constant,
+                        global,
                     },
                     *name_position,
                 )?;
                 Lowered::Bind {
+                    global,
                     symbol,
                     mutable: *mutable,
                     value,
@@ -303,17 +323,26 @@ impl Checker<'_> {
                         Some(self.expect(end, declared, guaranteed)?),
                     )
                 } else {
-                    if declared.is_some_and(|ty| ty != Type::INT) {
-                        return Err(Diagnostic::new(
-                            position,
-                            "range() yields int, so its loop binding must be int",
-                        ));
+                    let iterable = self.expression(iterable, None, guaranteed)?;
+                    if let Type::Slice(item) = iterable.ty {
+                        let declared = declared.ok_or_else(|| {
+                            Diagnostic::new(
+                                position,
+                                "expected a type annotation for a slice loop binding",
+                            )
+                        })?;
+                        require_type(position, declared, item.ty())?;
+                        (declared, iterable, None)
+                    } else {
+                        if declared.is_some_and(|ty| ty != Type::INT) {
+                            return Err(Diagnostic::new(
+                                position,
+                                "range() yields int, so its loop binding must be int",
+                            ));
+                        }
+                        require_type(iterable.position, iterable.ty, Type::Range)?;
+                        (Type::INT, iterable, None)
                     }
-                    (
-                        Type::INT,
-                        self.expect(iterable, Type::Range, guaranteed)?,
-                        None,
-                    )
                 };
                 let symbol = self.symbol(name);
                 self.scopes.push(HashMap::new());
@@ -325,6 +354,7 @@ impl Checker<'_> {
                         symbol: symbol.clone(),
                         position: *name_position,
                         constant: None,
+                        global: false,
                     },
                     *name_position,
                 )?;
@@ -339,13 +369,35 @@ impl Checker<'_> {
                     body,
                 }
             }
+            Source::Throw(value) => {
+                let value = self.expression(value, None, guaranteed)?;
+                if value.ty == Type::Void || value.ty.atom().is_none() {
+                    return Err(Diagnostic::new(
+                        value.position,
+                        "throw requires a scalar error value",
+                    ));
+                }
+                returns = true;
+                Lowered::Throw(value)
+            }
+            Source::Try(body, catches) => {
+                let (kind, exits) = self.try_block(body, catches, guaranteed)?;
+                returns = exits;
+                kind
+            }
+            Source::Match(value, arms) => {
+                let (kind, exits) = self.match_block(value, arms, guaranteed)?;
+                returns = exits;
+                kind
+            }
             Source::Return(value) => {
                 returns = true;
                 match (self.result, value) {
                     (Type::Void, None) => Lowered::Return(None),
-                    (Type::INT, Some(value)) => {
-                        let value = self.expect(value, Type::INT, guaranteed)?;
-                        if guaranteed
+                    (ty, Some(value)) if ty != Type::Void => {
+                        let value = self.expect(value, ty, guaranteed)?;
+                        if self.entry
+                            && guaranteed
                             && constants::integer(&value).is_some_and(|n| !(0..=255).contains(&n))
                         {
                             return Err(Diagnostic::new(
@@ -355,8 +407,11 @@ impl Checker<'_> {
                         }
                         Lowered::Return(Some(value))
                     }
-                    (Type::INT, None) => {
-                        return Err(Diagnostic::new(position, "expected an int return value"));
+                    (ty, None) if ty != Type::Void => {
+                        return Err(Diagnostic::new(
+                            position,
+                            format!("expected a {ty} return value"),
+                        ));
                     }
                     _ => {
                         return Err(Diagnostic::new(
@@ -416,7 +471,7 @@ impl Checker<'_> {
     fn expand(
         &mut self,
         name: &str,
-        arguments: &[ast::Expression],
+        arguments: &[ast::Argument],
         position: Position,
         guaranteed: bool,
         context: Option<Type>,
@@ -439,7 +494,13 @@ impl Checker<'_> {
                 format!("macro '{name}' takes exactly one argument"),
             ));
         };
-        let argument = self.expression(argument, None, guaranteed)?;
+        if argument.name.is_some() {
+            return Err(Diagnostic::new(
+                position,
+                "macros take a positional argument",
+            ));
+        }
+        let argument = self.expression(&argument.value, None, guaranteed)?;
         let temporary = self.symbol("macro_argument");
         let visible = self.scopes[0]
             .iter()
@@ -452,6 +513,7 @@ impl Checker<'_> {
             symbol: temporary.clone(),
             position: definition.body.position,
             constant: None,
+            global: false,
         };
         let caller = std::mem::replace(
             &mut self.scopes,
@@ -480,7 +542,14 @@ impl Checker<'_> {
 fn can_interrupt_progress(statement: &ast::Statement) -> bool {
     use ast::StatementKind::*;
     match &statement.kind {
-        Return(_) | Break | Continue | While { .. } | For { .. } => true,
+        Return(_)
+        | Throw(_)
+        | Try(..)
+        | Match(..)
+        | Break
+        | Continue
+        | While { .. }
+        | For { .. } => true,
         If { arms, alternative } => {
             arms.iter()
                 .any(|(_, body)| body.iter().any(can_interrupt_progress))

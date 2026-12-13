@@ -252,3 +252,5 @@ mod frontend;
 mod scalars;
 
 mod ranges;
+
+mod functions;

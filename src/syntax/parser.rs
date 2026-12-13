@@ -4,10 +4,12 @@ use crate::{
 };
 
 use super::{
-    ast::{Expression, ExpressionKind, Program, Statement, StatementKind},
+    ast::{Argument, Expression, ExpressionKind, Program, Statement, StatementKind},
     lexer::{Kind, Token},
 };
 
+mod flow;
+mod functions;
 mod range;
 
 pub const PRELUDE_CALLS: [&str; 5] = ["print", "println", "convert", "range", "len"];
@@ -33,70 +35,26 @@ pub fn parse_expression(tokens: Vec<Token>) -> Result<Expression, Diagnostic> {
 }
 
 struct Parser {
-    tokens: std::iter::Peekable<std::vec::IntoIter<Token>>,
+    tokens: Tokens,
+    function_names: std::collections::HashSet<String>,
     errors: Vec<Diagnostic>,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
         Self {
-            tokens: tokens.into_iter().peekable(),
+            function_names: tokens
+                .windows(2)
+                .filter_map(|pair| match (&pair[0].kind, &pair[1].kind) {
+                    (Kind::Func, Kind::Identifier(name)) => Some(name.clone()),
+                    _ => None,
+                })
+                .collect(),
+            tokens: Tokens(tokens.into()),
             errors: Vec::new(),
         }
     }
 
-    fn program(&mut self, script: bool) -> Result<Program, Diagnostic> {
-        let position = self.peek().position;
-        let mut globals = Vec::new();
-        let (result, body) = if script {
-            (Type::Void, self.statements(&Kind::End))
-        } else {
-            while matches!(
-                self.peek().kind,
-                Kind::Const | Kind::Constexpr | Kind::Inline | Kind::Auto
-            ) {
-                let declaration = self.simple_statement()?;
-                if matches!(declaration.kind, StatementKind::Bind { declared: None, .. }) {
-                    return Err(Diagnostic::new(
-                        declaration.position,
-                        "'auto' declares local variables. Use it inside a function or script.",
-                    ));
-                }
-                globals.push(declaration);
-                self.expect(Kind::Newline, "expected a newline after module constant")?;
-            }
-            self.expect(
-                Kind::Func,
-                "expected 'func main() -> void:' or use --script",
-            )?;
-            if self.name()? != "main" {
-                return Err(Diagnostic::new(
-                    position,
-                    "this release of cdt supports only the main function",
-                ));
-            }
-            self.expect(Kind::LeftParen, "expected '(' after main")?;
-            self.expect(
-                Kind::RightParen,
-                "main does not accept parameters in this release of cdt",
-            )?;
-            self.expect(Kind::Arrow, "expected '->' before the return type")?;
-            let result = self.type_name()?;
-            if result != Type::Void && result != Type::INT {
-                return Err(Diagnostic::new(position, "main must return void or int"));
-            }
-            (result, self.block()?)
-        };
-        self.expect(Kind::End, "unexpected content after the entry point")?;
-        Ok(Program {
-            result,
-            position,
-            script,
-            globals,
-            macros: Vec::new(),
-            body,
-        })
-    }
     fn peek(&mut self) -> &Token {
         self.tokens.peek().expect("token stream has an end marker")
     }
@@ -144,10 +102,45 @@ impl Parser {
 
     fn type_name(&mut self) -> Result<Type, Diagnostic> {
         let position = self.peek().position;
-        match self.name()?.as_str() {
+        let name = self.name()?;
+        if matches!(name.as_str(), "Slice" | "Option" | "Result") {
+            self.expect(Kind::LeftBracket, "expected '[' after the type constructor")?;
+            let item_position = self.peek().position;
+            let first = self.type_name()?.atom().ok_or_else(|| {
+                Diagnostic::new(
+                    item_position,
+                    "this type constructor currently requires scalar arguments",
+                )
+            })?;
+            let ty = match name.as_str() {
+                "Slice" => Type::Slice(first),
+                "Option" => Type::Option(first),
+                _ => {
+                    self.expect(Kind::Comma, "expected ',' before the error type")?;
+                    let error_position = self.peek().position;
+                    let error = self
+                        .type_name()?
+                        .atom()
+                        .filter(|ty| *ty != crate::ir::Atom::Void)
+                        .ok_or_else(|| {
+                            Diagnostic::new(error_position, "expected a scalar error type")
+                        })?;
+                    match (first, error) {
+                        (crate::ir::Atom::Number(n), crate::ir::Atom::ConversionError) => {
+                            Type::Conversion(n)
+                        }
+                        _ => Type::Result(first, error),
+                    }
+                }
+            };
+            self.expect(Kind::RightBracket, "expected ']' after type arguments")?;
+            return Ok(ty);
+        }
+        match name.as_str() {
             "bool" => Ok(Type::Bool),
             "str" => Ok(Type::Str),
             "Range" => Ok(Type::Range),
+            "ConversionError" => Ok(Type::ConversionError),
             "void" => Ok(Type::Void),
             name => Number::from_name(name).map(Type::Number).ok_or_else(|| {
                 Diagnostic::new(
@@ -167,6 +160,10 @@ impl Parser {
 
     fn block(&mut self) -> Result<Vec<Statement>, Diagnostic> {
         self.expect(Kind::Colon, "expected ':' before block")?;
+        self.indented_block()
+    }
+
+    fn indented_block(&mut self) -> Result<Vec<Statement>, Diagnostic> {
         self.expect(Kind::Newline, "expected a newline before block")?;
         self.expect(Kind::Indent, "expected a tab-indented block")?;
         let body = self.statements(&Kind::Dedent);
@@ -177,12 +174,16 @@ impl Parser {
     fn statements(&mut self, end: &Kind) -> Vec<Statement> {
         let mut statements = Vec::new();
         while &self.peek().kind != end && self.peek().kind != Kind::End {
-            if let Err(error) = self.statement_line(&mut statements) {
-                self.errors.push(error);
-                self.recover_statement(end);
-            }
+            self.recovering_line(&mut statements, end);
         }
         statements
+    }
+
+    fn recovering_line(&mut self, statements: &mut Vec<Statement>, end: &Kind) {
+        if let Err(error) = self.statement_line(statements) {
+            self.errors.push(error);
+            self.recover_statement(end);
+        }
     }
 
     fn recover_statement(&mut self, end: &Kind) {
@@ -217,6 +218,10 @@ impl Parser {
                 Vec::new()
             };
             StatementKind::If { arms, alternative }
+        } else if self.take_if(&Kind::Try) {
+            self.try_block()?
+        } else if self.take_if(&Kind::Match) {
+            self.match_block()?
         } else if self.take_if(&Kind::While) {
             StatementKind::While {
                 condition: self.expression(0)?,
@@ -307,6 +312,8 @@ impl Parser {
             StatementKind::Break
         } else if self.take_if(&Kind::Continue) {
             StatementKind::Continue
+        } else if self.take_if(&Kind::Throw) {
+            StatementKind::Throw(self.expression(0)?)
         } else if self.take_if(&Kind::Return) {
             let value = match self.peek().kind {
                 Kind::Newline | Kind::Semicolon => None,
@@ -344,7 +351,11 @@ impl Parser {
                         kind: ExpressionKind::Binary(left, operator, right),
                     },
                 }
-            } else if matches!(name.as_str(), "convert" | "range" | "len") {
+            } else if matches!(
+                name.as_str(),
+                "convert" | "range" | "len" | "Some" | "None" | "Ok" | "Err"
+            ) || self.function_names.contains(&name)
+            {
                 let value = self.call(name, position)?;
                 let value = self.postfix(value, 0)?;
                 StatementKind::Discard(value)
@@ -523,11 +534,25 @@ impl Parser {
                     }
                     if let Some(extra) = arguments.get(3) {
                         return Err(Diagnostic::new(
-                            extra.position,
+                            extra.value.position,
                             "range() takes one, two, or three arguments",
                         ));
                     }
-                    ExpressionKind::Range(arguments)
+                    ExpressionKind::Range(
+                        arguments
+                            .into_iter()
+                            .map(|arg| {
+                                if arg.name.is_some() {
+                                    Err(Diagnostic::new(
+                                        arg.value.position,
+                                        "range() takes positional arguments",
+                                    ))
+                                } else {
+                                    Ok(arg.value)
+                                }
+                            })
+                            .collect::<Result<_, _>>()?,
+                    )
                 } else {
                     ExpressionKind::Call(name, arguments)
                 }
@@ -536,10 +561,28 @@ impl Parser {
         Ok(Expression { position, kind })
     }
 
-    fn call_arguments(&mut self) -> Result<Vec<Expression>, Diagnostic> {
+    fn call_arguments(&mut self) -> Result<Vec<Argument>, Diagnostic> {
         let mut arguments = Vec::new();
         while !self.take_if(&Kind::RightParen) {
-            arguments.push(self.expression(0)?);
+            let name = if matches!(
+                self.tokens.0.front().map(|token| &token.kind),
+                Some(Kind::Identifier(_))
+            ) && self
+                .tokens
+                .0
+                .get(1)
+                .is_some_and(|token| token.kind == Kind::Colon)
+            {
+                let name = self.name()?;
+                self.take_if(&Kind::Colon);
+                Some(name)
+            } else {
+                None
+            };
+            arguments.push(Argument {
+                name,
+                value: self.expression(0)?,
+            });
             if !self.take_if(&Kind::Comma) {
                 self.expect(Kind::RightParen, "expected ',' or ')' after call argument")?;
                 break;
@@ -605,5 +648,25 @@ impl Parser {
             Operator::Power => 14,
             Operator::Not | Operator::Complement => return None,
         })
+    }
+}
+
+struct Tokens(std::collections::VecDeque<Token>);
+
+impl Tokens {
+    fn peek(&self) -> Option<&Token> {
+        self.0.front()
+    }
+
+    fn next(&mut self) -> Option<Token> {
+        self.0.pop_front()
+    }
+
+    fn next_if(&mut self, predicate: impl FnOnce(&Token) -> bool) -> Option<Token> {
+        if self.peek().is_some_and(predicate) {
+            self.next()
+        } else {
+            None
+        }
     }
 }

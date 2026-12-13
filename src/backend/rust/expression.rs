@@ -9,6 +9,36 @@ impl Emitter {
         match &expression.kind {
             ExpressionKind::Literal(literal) => literal_rust(literal, expression.ty),
             ExpressionKind::Load(name) => format!("v_{name}"),
+            ExpressionKind::Global(name) => {
+                self.fatal = true;
+                format!(
+                    "(*g_{name}.get().unwrap_or_else(|| cdt_fatal(\"module value read before initialization\")))"
+                )
+            }
+            ExpressionKind::Call {
+                symbol,
+                evaluated,
+                fixed,
+                variadic,
+            } => {
+                let mut expression = String::from("{ ");
+                for (temporary, value) in evaluated {
+                    expression
+                        .push_str(&format!("let v_{temporary} = {}; ", self.expression(value)));
+                }
+                let mut arguments: Vec<_> = fixed.iter().map(|arg| self.expression(arg)).collect();
+                if let Some(tail) = variadic {
+                    let tail = tail
+                        .iter()
+                        .map(|arg| self.expression(arg))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    arguments.push(format!("&[{tail}]"));
+                }
+                let call = self.propagating(&format!("{symbol}({})", arguments.join(", ")), None);
+                expression.push_str(&format!("{call} }}"));
+                expression
+            }
             ExpressionKind::Unary(operator, operand) => self.unary(*operator, operand),
             ExpressionKind::Binary(left, operator, right) => self.binary(left, *operator, right),
             ExpressionKind::Range(arguments) => {
@@ -40,8 +70,15 @@ impl Emitter {
                 format!("({value}).{member}()")
             }
             ExpressionKind::RangeIndex(value, index) => {
+                let slice = matches!(value.ty, Type::Slice(_));
                 let value = self.expression(value);
                 let index = self.expression(index);
+                if slice {
+                    self.fatal = true;
+                    return format!(
+                        "*({value}).get(usize::try_from({index}).unwrap_or(usize::MAX)).unwrap_or_else(|| cdt_fatal(\"slice index is out of bounds\"))"
+                    );
+                }
                 self.checked(&value, "get", &index, "range index is out of bounds")
             }
             ExpressionKind::RangeSlice(value, bounds) => {
@@ -96,9 +133,23 @@ impl Emitter {
                     format!("(({value}) as {})", target.rust())
                 }
             }
+            ExpressionKind::Construct(tag, payload) => {
+                if *tag == crate::ir::Tag::None {
+                    return "None".into();
+                }
+                let payload = payload
+                    .as_ref()
+                    .map_or_else(|| "()".into(), |value| self.expression(value));
+                format!("{}({payload})", tag.name())
+            }
             ExpressionKind::Propagate(value) => {
-                self.propagation = true;
-                format!("cdt_propagate({})", self.expression(value))
+                let error = match value.ty {
+                    Type::Conversion(_) => Type::ConversionError,
+                    Type::Result(_, err) => err.ty(),
+                    _ => unreachable!("checked Result propagation"),
+                };
+                let value = self.expression(value);
+                self.propagating(&value, Some(error))
             }
         }
     }

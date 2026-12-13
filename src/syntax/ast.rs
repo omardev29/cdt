@@ -9,6 +9,7 @@ pub struct Program {
     pub position: Position,
     pub script: bool,
     pub globals: Vec<Statement>,
+    pub functions: Vec<Function>,
     pub macros: Vec<Macro>,
     pub body: Vec<Statement>,
 }
@@ -62,6 +63,9 @@ pub enum StatementKind {
         body: Vec<Statement>,
     },
     Return(Option<Expression>),
+    Throw(Expression),
+    Try(Vec<Statement>, Vec<Catch>),
+    Match(Expression, Vec<MatchArm>),
     Break,
     Continue,
 }
@@ -81,7 +85,7 @@ pub enum ExpressionKind {
     Name(String),
     Unary(Operator, Box<Expression>),
     Binary(Box<Expression>, Operator, Box<Expression>),
-    Call(String, Vec<Expression>),
+    Call(String, Vec<Argument>),
     Select {
         condition: Box<Expression>,
         yes: Box<Expression>,
@@ -98,4 +102,59 @@ pub enum ExpressionKind {
     RangeIndex(Box<Expression>, Box<Expression>),
     RangeSlice(Box<Expression>, [Option<Box<Expression>>; 3]),
     RangeSearch(Box<Expression>, RangeSearch, Box<Expression>),
+}
+
+#[derive(Debug)]
+pub struct Function {
+    pub name: String,
+    pub position: Position,
+    pub parameters: Vec<Parameter>,
+    pub result: Type,
+    pub body: Vec<Statement>,
+}
+
+#[derive(Debug)]
+pub struct Parameter {
+    pub name: String,
+    pub position: Position,
+    pub ty: Type,
+    pub default: Option<Expression>,
+    pub variadic: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Argument {
+    pub name: Option<String>,
+    pub value: Expression,
+}
+
+#[derive(Debug)]
+pub struct Catch {
+    pub name: String,
+    pub position: Position,
+    pub ty: Option<Type>,
+    pub body: Vec<Statement>,
+}
+
+#[derive(Debug)]
+pub struct MatchArm {
+    pub position: Position,
+    pub pattern: Pattern,
+    pub guard: Option<Expression>,
+    pub body: Vec<Statement>,
+}
+
+#[derive(Debug)]
+pub enum Pattern {
+    Wildcard,
+    Binding(PatternBinding),
+    Boolean(bool),
+    Tag(crate::ir::Tag, Option<PatternBinding>),
+}
+
+#[derive(Debug)]
+pub struct PatternBinding {
+    pub name: String,
+    pub ty: Type,
+    pub position: Position,
 }

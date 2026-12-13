@@ -193,6 +193,7 @@ Generics are statically checked and specialized. `T: Numeric` allows same-type `
 ## 7. Iteration, matching, errors, and classes
 
 `a..b` includes `a` and excludes `b`. Both bounds are evaluated once. This ascending range is empty when its lower bound is greater than or equal to its upper bound. Its iteration binding has an explicit type, as in `for i: int in 0..10:`. Iterating a slice can borrow its elements.
+Prefer `a..b` in C∆ for an ascending loop with a unit step. Use `range()` when a step, descending iteration, or a reusable range value makes the intent clearer.
 
 The prelude function `range(stop)`, `range(start, stop)`, or `range(start, stop, step)` returns a reusable, immutable `Range` of `int` values. Like Python, it defaults to start `0` and step `1`. Its stop is exclusive in either direction. A positive step yields values strictly below stop, and a negative step yields values strictly above stop. A direction mismatch or equal start and stop gives an empty range. Arguments are positional `int` values, evaluated once in written order. A zero step is a fatal error when evaluated. An implementation may diagnose a provably unavoidable zero step during checking. The fixed-width `int` domain applies to inputs and yielded values, and crossing a boundary while advancing terminates iteration without wrapping.
 

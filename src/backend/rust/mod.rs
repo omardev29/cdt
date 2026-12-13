@@ -1,4 +1,6 @@
 mod expression;
+mod flow;
+mod functions;
 mod source_map;
 
 use std::fmt::Write as _;
@@ -7,6 +9,7 @@ use crate::{
     diagnostics::Position,
     ir::{Program, Statement, StatementKind, Type},
 };
+use flow::error_variant;
 pub use source_map::SourceMap;
 
 pub struct Emission {
@@ -18,7 +21,9 @@ pub fn emit(program: &Program, verbose: bool) -> Emission {
     let mut emitter = Emitter {
         output: String::new(),
         fatal: false,
-        propagation: false,
+        handlers: Vec::new(),
+        next_handler: 0,
+        loops: Vec::new(),
         verbose,
         line_number: 1,
         source_map: SourceMap::default(),
@@ -29,40 +34,14 @@ pub fn emit(program: &Program, verbose: bool) -> Emission {
         "#![allow(unused_variables, unused_mut, unused_parens, unreachable_code)]",
     );
     emitter.line(0, "");
-    if program.result == Type::INT {
-        emitter.line(0, "fn cdt_entry() -> i64 {");
-    } else {
-        emitter.line(0, "fn main() {");
-    }
-    emitter.block(&program.globals, 1);
-    emitter.block(&program.body, 1);
-    emitter.line(0, "}");
-
-    if program.result == Type::INT {
-        emitter.fatal = true;
-        emitter.output.push_str(concat!(
-            "\nfn main() -> std::process::ExitCode {\n",
-            "    let status = u8::try_from(cdt_entry())\n",
-            "        .unwrap_or_else(|_| cdt_fatal(\"main exit status must be between 0 and 255\"));\n",
-            "    std::process::ExitCode::from(status)\n}\n",
-        ));
-    }
+    emitter.functions(program);
+    emitter.entry(program);
     if emitter.fatal {
         emitter.output.push_str(concat!(
             "\nfn cdt_fatal(message: &str) -> ! {\n",
             "    use std::io::Write as _;\n",
             "    let _ = writeln!(std::io::stderr().lock(), \"C∆ runtime error: {message}\");\n",
             "    std::process::exit(1)\n}\n",
-        ));
-    }
-    if emitter.propagation {
-        emitter.output.push_str(concat!(
-            "\nfn cdt_propagate<T>(value: Result<T, &str>) -> T {\n",
-            "    value.unwrap_or_else(|message| {\n",
-            "        use std::io::Write as _;\n",
-            "        let _ = writeln!(std::io::stderr().lock(), \"C∆ error: {message}\");\n",
-            "        std::process::exit(1)\n",
-            "    })\n}\n",
         ));
     }
     Emission {
@@ -74,7 +53,9 @@ pub fn emit(program: &Program, verbose: bool) -> Emission {
 struct Emitter {
     output: String,
     fatal: bool,
-    propagation: bool,
+    handlers: Vec<usize>,
+    next_handler: usize,
+    loops: Vec<usize>,
     verbose: bool,
     line_number: usize,
     source_map: SourceMap,
@@ -86,8 +67,13 @@ fn rust_type(ty: Type) -> String {
         Type::Bool => "bool".into(),
         Type::Str => "&str".into(),
         Type::Range => "cdelta_std::range::Range".into(),
+        Type::Void => "()".into(),
+        Type::ConversionError => "&str".into(),
+        Type::Error => "CdtError".into(),
+        Type::Slice(item) => format!("&[{}]", rust_type(item.ty())),
+        Type::Option(item) => format!("Option<{}>", rust_type(item.ty())),
+        Type::Result(ok, err) => format!("Result<{}, {}>", rust_type(ok.ty()), rust_type(err.ty())),
         Type::Conversion(number) => format!("Result<{}, &'static str>", number.rust()),
-        Type::Void => unreachable!("void bindings are rejected"),
     }
 }
 
@@ -122,11 +108,16 @@ impl Emitter {
             StatementKind::Bind {
                 symbol,
                 mutable,
+                global,
                 value,
             } => {
                 let ty = rust_type(value.ty);
                 let value = self.expression(value);
                 let qualifier = if *mutable { "mut " } else { "" };
+                if *global {
+                    self.line(depth, format_args!("let _ = g_{symbol}.set({value});"));
+                    return;
+                }
                 self.line(
                     depth,
                     format_args!("let {qualifier}v_{symbol}: {ty} = {value};"),
@@ -166,8 +157,14 @@ impl Emitter {
             }
             StatementKind::While { condition, body } => {
                 let condition = self.expression(condition);
-                self.line(depth, format_args!("while {condition} {{"));
+                let label = self.line_number;
+                self.line(
+                    depth,
+                    format_args!("'cdt_loop_{label}: while {condition} {{"),
+                );
+                self.loops.push(label);
                 self.block(body, depth + 1);
+                self.loops.pop();
                 self.line(depth, "}");
             }
             StatementKind::For {
@@ -176,24 +173,48 @@ impl Emitter {
                 end,
                 body,
             } => {
+                let slice = matches!(iterable.ty, Type::Slice(_));
                 let iterable = self.expression(iterable);
                 let iterable = if let Some(end) = end {
                     let end = self.expression(end);
                     format!("({iterable})..({end})")
+                } else if slice {
+                    format!("({iterable}).iter().copied()")
                 } else {
                     iterable
                 };
-                self.line(depth, format_args!("for v_{symbol} in {iterable} {{"));
+                let label = self.line_number;
+                self.line(
+                    depth,
+                    format_args!("'cdt_loop_{label}: for v_{symbol} in {iterable} {{"),
+                );
+                self.loops.push(label);
                 self.block(body, depth + 1);
+                self.loops.pop();
                 self.line(depth, "}");
             }
+            StatementKind::Throw(value) => {
+                let error = error_variant(value.ty);
+                let value = self.expression(value);
+                let action = self.propagate_error(&format!("{error}({value})"));
+                self.line(depth, format_args!("{action};"));
+            }
+            StatementKind::Try(body, catches) => self.try_block(body, catches, depth),
+            StatementKind::Match(value, arms) => self.match_block(value, arms, depth),
             StatementKind::Return(Some(value)) => {
                 let value = self.expression(value);
-                self.line(depth, format_args!("return {value};"));
+                self.line(depth, format_args!("return Ok({value});"));
             }
-            StatementKind::Return(None) => self.line(depth, "return;"),
-            StatementKind::Break => self.line(depth, "break;"),
-            StatementKind::Continue => self.line(depth, "continue;"),
+            StatementKind::Return(None) => self.line(depth, "return Ok(());"),
+            StatementKind::Break | StatementKind::Continue => {
+                let label = *self.loops.last().unwrap();
+                let keyword = if matches!(statement.kind, StatementKind::Break) {
+                    "break"
+                } else {
+                    "continue"
+                };
+                self.line(depth, format_args!("{keyword} 'cdt_loop_{label};"));
+            }
         }
     }
 }

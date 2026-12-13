@@ -1,0 +1,167 @@
+use crate::ir::{Catch, Expression, MatchArm, Pattern, Program, Statement, Tag, Type};
+
+use super::{Emitter, rust_type};
+
+const ERRORS: [Type; 15] = [
+    Type::Number(crate::ir::Number::I8),
+    Type::Number(crate::ir::Number::I16),
+    Type::Number(crate::ir::Number::I32),
+    Type::INT,
+    Type::Number(crate::ir::Number::U8),
+    Type::Number(crate::ir::Number::U16),
+    Type::Number(crate::ir::Number::U32),
+    Type::Number(crate::ir::Number::U64),
+    Type::Number(crate::ir::Number::Usize),
+    Type::Number(crate::ir::Number::F32),
+    Type::Number(crate::ir::Number::F64),
+    Type::Bool,
+    Type::Str,
+    Type::Range,
+    Type::ConversionError,
+];
+
+pub(super) fn error_variant(ty: Type) -> String {
+    let name = match ty {
+        Type::Number(number) => format!("{number:?}"),
+        Type::Bool => "Bool".into(),
+        Type::Str => "Str".into(),
+        Type::Range => "Range".into(),
+        Type::ConversionError => "Conversion".into(),
+        _ => unreachable!("checked error type"),
+    };
+    format!("CdtError::{name}")
+}
+
+impl Emitter {
+    pub(super) fn entry(&mut self, program: &Program) {
+        self.line(0, "#[allow(dead_code)]");
+        self.line(0, "#[derive(Clone, Copy)]");
+        self.line(0, "enum CdtError {");
+        for ty in ERRORS {
+            let name = error_variant(ty);
+            let name = name.trim_start_matches("CdtError::");
+            let ty = rust_type(ty).replace("&str", "&'static str");
+            self.line(1, format_args!("{name}({ty}),"));
+        }
+        self.line(0, "}");
+        self.line(0, "impl std::fmt::Display for CdtError {");
+        self.line(
+            1,
+            "fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {",
+        );
+        self.line(2, "match self {");
+        for ty in ERRORS {
+            let variant = error_variant(ty);
+            self.line(3, format_args!("{variant}(value) => value.fmt(out),"));
+        }
+        self.line(2, "}");
+        self.line(1, "}");
+        self.line(0, "}");
+        let ty = rust_type(program.result);
+        self.line(
+            0,
+            format_args!("fn cdt_entry() -> Result<{ty}, CdtError> {{"),
+        );
+        self.block(&program.globals, 1);
+        self.block(&program.body, 1);
+        if program.result == Type::Void {
+            self.line(1, "Ok(())");
+        } else {
+            self.line(1, "unreachable!(\"checked that main exits\")");
+        }
+        self.line(0, "}");
+        self.line(0, "fn main() -> std::process::ExitCode {");
+        self.line(1, "match cdt_entry() {");
+        if program.result == Type::Void {
+            self.line(2, "Ok(()) => std::process::ExitCode::SUCCESS,");
+        } else {
+            self.fatal = true;
+            self.line(2, "Ok(status) => std::process::ExitCode::from(u8::try_from(status).unwrap_or_else(|_| cdt_fatal(\"main exit status must be between 0 and 255\"))),");
+        }
+        self.line(2, "Err(error) => {");
+        self.line(3, "use std::io::Write as _;");
+        self.line(
+            3,
+            "let _ = writeln!(std::io::stderr().lock(), \"C∆ error: {error}\");",
+        );
+        self.line(3, "std::process::ExitCode::FAILURE");
+        self.line(2, "}");
+        self.line(1, "}");
+        self.line(0, "}");
+    }
+
+    pub(super) fn propagate_error(&self, error: &str) -> String {
+        if let Some(handler) = self.handlers.last() {
+            format!("break 'cdt_try_{handler} Some({error})")
+        } else {
+            format!("return Err({error})")
+        }
+    }
+
+    pub(super) fn propagating(&self, value: &str, wrap: Option<Type>) -> String {
+        let error = match wrap {
+            Some(ty) => format!("{}(cdt_error)", error_variant(ty)),
+            None => "cdt_error".into(),
+        };
+        let action = self.propagate_error(&error);
+        format!("(match {value} {{ Ok(cdt_value) => cdt_value, Err(cdt_error) => {action} }})")
+    }
+
+    pub(super) fn try_block(&mut self, body: &[Statement], catches: &[Catch], depth: usize) {
+        let label = self.next_handler;
+        self.next_handler += 1;
+        self.line(
+            depth,
+            format_args!("let cdt_caught: Option<CdtError> = 'cdt_try_{label}: {{"),
+        );
+        self.handlers.push(label);
+        self.block(body, depth + 1);
+        self.handlers.pop();
+        self.line(depth + 1, "None");
+        self.line(depth, "};");
+        self.line(depth, "if let Some(cdt_error) = cdt_caught {");
+        self.line(depth + 1, "match cdt_error {");
+        for catch in catches {
+            let symbol = &catch.symbol;
+            let pattern = catch.ty.map_or_else(
+                || format!("v_{symbol}"),
+                |ty| format!("{}(v_{symbol})", error_variant(ty)),
+            );
+            self.line(depth + 2, format_args!("{pattern} => {{"));
+            self.block(&catch.body, depth + 3);
+            self.line(depth + 2, "}");
+        }
+        if catches.last().is_some_and(|catch| catch.ty.is_some()) {
+            let action = self.propagate_error("cdt_error");
+            self.line(depth + 2, format_args!("cdt_error => {{ {action}; }}"));
+        }
+        self.line(depth + 1, "}");
+        self.line(depth, "}");
+    }
+
+    pub(super) fn match_block(&mut self, value: &Expression, arms: &[MatchArm], depth: usize) {
+        let value = self.expression(value);
+        self.line(depth, format_args!("match {value} {{"));
+        for arm in arms {
+            let pattern = match &arm.pattern {
+                Pattern::Wildcard => "_".into(),
+                Pattern::Binding(symbol) => format!("v_{symbol}"),
+                Pattern::Boolean(value) => value.to_string(),
+                Pattern::Tag(Tag::None, _) => "None".into(),
+                Pattern::Tag(tag, symbol) => {
+                    let payload = symbol
+                        .as_ref()
+                        .map_or_else(|| "_".into(), |symbol| format!("v_{symbol}"));
+                    format!("{}({payload})", tag.name())
+                }
+            };
+            let guard = arm.guard.as_ref().map_or_else(String::new, |guard| {
+                format!(" if {}", self.expression(guard))
+            });
+            self.line(depth + 1, format_args!("{pattern}{guard} => {{"));
+            self.block(&arm.body, depth + 2);
+            self.line(depth + 1, "}");
+        }
+        self.line(depth, "}");
+    }
+}

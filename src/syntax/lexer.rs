@@ -10,6 +10,12 @@ pub enum Kind {
     Float(String),
     Text(String),
     Func,
+    Throw,
+    Try,
+    Catch,
+    Match,
+    Case,
+    Ellipsis,
     Var,
     Auto,
     Const,
@@ -242,6 +248,11 @@ fn identifier_byte(byte: u8) -> bool {
 fn identifier(text: &str) -> Kind {
     match text {
         "func" => Kind::Func,
+        "throw" => Kind::Throw,
+        "try" => Kind::Try,
+        "catch" => Kind::Catch,
+        "match" => Kind::Match,
+        "case" => Kind::Case,
         "var" => Kind::Var,
         "auto" => Kind::Auto,
         "const" => Kind::Const,
@@ -266,8 +277,7 @@ fn identifier(text: &str) -> Kind {
         "xnor" => Kind::Operator(Operator::Xnor),
         "not" => Kind::Operator(Operator::Not),
         "import" | "export" | "using" | "class" | "abstract" | "extends" | "override"
-        | "private" | "public" | "enum" | "match" | "case" | "try" | "catch" | "throw" | "self"
-        | "super" | "null" => Kind::Reserved,
+        | "private" | "public" | "enum" | "self" | "super" | "null" => Kind::Reserved,
         _ => Kind::Identifier(text.to_owned()),
     }
 }
@@ -366,6 +376,9 @@ fn scan_text(text: &str, position: Position) -> Result<(Kind, usize), Diagnostic
 }
 
 fn punctuation(text: &str) -> Option<(Kind, usize)> {
+    if text.starts_with("...") {
+        return Some((Kind::Ellipsis, 3));
+    }
     for (spelling, operator) in [
         ("**=", Operator::Power),
         ("<<=", Operator::ShiftLeft),
