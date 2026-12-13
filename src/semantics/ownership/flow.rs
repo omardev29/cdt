@@ -335,7 +335,7 @@ impl Flow<'_> {
             S::Match(value, arms) => {
                 self.expression(
                     value,
-                    if exclusive(value.ty) || value.ty.linear() {
+                    if exclusive(value.ty) || crate::ir::match_moves(value.ty, arms) {
                         Consume
                     } else {
                         Read
@@ -349,6 +349,9 @@ impl Flow<'_> {
                 for arm in arms {
                     let mut branch = state.clone();
                     match &arm.pattern {
+                        Pattern::Binding(name) if borrowed(value.ty) => {
+                            branch.views.insert(name.clone(), origins.clone());
+                        }
                         Pattern::Pair(symbols)
                         | Pattern::Tag(_, Some(PatternPayload::Pair(symbols))) => {
                             for symbol in symbols {

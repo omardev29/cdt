@@ -48,6 +48,7 @@ CDT_TEST_SEED=42 bash .github/scripts/test-shard.sh 3 10
 ```
 
 GitHub Actions runs ten Linux jobs using the official Rust image for the pinned toolchain. Each job lists the tests, sorts names within each suite, and runs its share by ordinal modulo ten. CI derives distinct, replayable seeds from the commit and shard index. Use `--list` to see a shard without running its cases. The smoke command runs locally before a push.
+Run `bash .github/scripts/watch-ci.sh` after pushing. The watcher subscribes to associated open pull requests and reports failed jobs as they complete.
 
 The default run varies bounded inputs in most language cases. Failures report the program and seed for replay. The language suite compiles and executes Linux binaries. CLI diagnostics and the offline generated Rust project are checked separately.
 

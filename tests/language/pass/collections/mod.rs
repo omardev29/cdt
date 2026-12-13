@@ -212,3 +212,14 @@ example!(
     "auto d = [$n]\nd[0] += d[0]\nprintln(d[0] == $n * 2)\n",
     "true\n"
 );
+
+example!(
+    scalar_variant_matches_leave_the_owner_available,
+    "var v: Variant = $n\nmatch v:\n\tcase n: int:\n\t\tprintln(n)\n\tcase _:\n\t\tprintln(0)\nmatch v:\n\tcase n: int:\n\t\tprintln(n)\n\tcase _:\n\t\tprintln(0)\n",
+    "$n\n$n\n"
+);
+example!(
+    dictionary_compound_assignment_keeps_temporary_text_key_alive,
+    "var d: Dictionary[String, int] = {\"a\": 0}\nd[String(\"a\")] += $n\nprintln(d[\"a\"])\n",
+    "$n\n"
+);

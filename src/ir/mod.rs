@@ -207,6 +207,18 @@ pub struct MatchArm {
     pub body: Vec<Statement>,
 }
 
+pub fn match_moves(ty: Type, arms: &[MatchArm]) -> bool {
+    if ty == Type::Variant {
+        arms.iter().any(|arm| match arm.pattern {
+            Pattern::Binding(_) => true,
+            Pattern::Variant(payload, _) => payload.linear(),
+            _ => false,
+        })
+    } else {
+        ty.linear()
+    }
+}
+
 pub enum Pattern {
     Wildcard,
     Binding(String),

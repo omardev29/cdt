@@ -122,9 +122,17 @@ impl Emitter {
     ) {
         use crate::ir::Pattern;
         let label = self.line_number;
+        let borrow = if value.ty == Type::Variant && !crate::ir::match_moves(value.ty, arms) {
+            "&"
+        } else {
+            ""
+        };
         let value = self.expression(value);
         self.line(depth, format_args!("'cdt_variant_{label}: {{"));
-        self.line(depth + 1, format_args!("let cdt_subject = {value};"));
+        self.line(
+            depth + 1,
+            format_args!("let cdt_subject = {borrow}({value});"),
+        );
         for arm in arms {
             match &arm.pattern {
                 Pattern::Variant(ty, name) if ty.linear() => {
@@ -237,8 +245,14 @@ impl Emitter {
         self.fatal = true;
         self.line(depth, "{");
         if dictionary {
-            let key = self.collection_key(index);
-            self.line(depth + 1, format_args!("let cdt_key = {key};"));
+            if index.ty == Type::String {
+                let key = self.expression(index);
+                self.line(depth + 1, format_args!("let cdt_owned_key = &({key});"));
+                self.line(depth + 1, "let cdt_key = cdt_owned_key.as_str();");
+            } else {
+                let key = self.collection_key(index);
+                self.line(depth + 1, format_args!("let cdt_key = {key};"));
+            }
             let previous = previous.unwrap();
             self.line(depth + 1, format_args!("let v_{previous} = *({owner}).get(cdt_key).unwrap_or_else(|| cdt_fatal(\"dictionary key does not exist\"));"));
             let value = self.expression(value);

@@ -186,7 +186,11 @@ pub(super) fn block(
             S::Match(value, arms) => {
                 expression(
                     value,
-                    if value.ty.linear() { Consume } else { Read },
+                    if crate::ir::match_moves(value.ty, arms) {
+                        Consume
+                    } else {
+                        Read
+                    },
                     modes,
                     visit,
                 );

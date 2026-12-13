@@ -4,15 +4,20 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 revision=$(git rev-parse "${1:-HEAD}")
 repository=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
-prs=$(gh api "repos/$repository/commits/$revision/pulls" --jq '.[] | select(.state == "open") | .node_id')
+if ! prs=$(gh api "repos/$repository/commits/$revision/pulls" --jq '.[] | select(.state == "open") | .node_id'); then
+    printf 'Could not discover pull requests for %s. Continuing to monitor the run.\n' "$revision" >&2
+    prs=
+fi
 while IFS= read -r pr; do
     [[ -n $pr ]] || continue
-    gh api graphql -f query='
+    if ! gh api graphql -f query='
         mutation($id: ID!) {
             updateSubscription(input: {subscribableId: $id, state: SUBSCRIBED}) {
                 subscribable { viewerSubscription }
             }
-        }' -F id="$pr" --jq '.data.updateSubscription.subscribable.viewerSubscription'
+        }' -F id="$pr" --jq '.data.updateSubscription.subscribable.viewerSubscription'; then
+        printf 'Could not subscribe to PR %s. Continuing to monitor the run.\n' "$pr" >&2
+    fi
 done <<<"$prs"
 
 run=
