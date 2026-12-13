@@ -1,0 +1,149 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use crate::{cli::Options, driver::scratch::Scratch};
+
+use super::manifest::Manifest;
+
+pub fn validate(
+    root: &Path,
+    packages: &[Manifest],
+    options: &Options,
+) -> Result<Option<Update>, String> {
+    let path = root.join("cdt.lock");
+    let target = options
+        .target
+        .clone()
+        .unwrap_or_else(crate::cli::native_linux_target);
+    let config = packages[0]
+        .flags
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let profile = if options.release { "release" } else { "debug" };
+    let key = format!("{target}:{profile}:{config}");
+    let resolution = graph(packages);
+    let existing = match fs::read_to_string(&path) {
+        Ok(source) => source
+            .parse::<toml::Table>()
+            .map_err(|error| format!("{}: {error}", path.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    if existing
+        .get("version")
+        .is_some_and(|version| version.as_integer() != Some(1))
+    {
+        return Err("unsupported cdt.lock version".into());
+    }
+    let previous = existing
+        .get("resolutions")
+        .and_then(toml::Value::as_table)
+        .and_then(|set| set.get(&key));
+    if previous == Some(&resolution) {
+        return Ok(None);
+    }
+    if options.locked {
+        return Err(format!(
+            "{} is missing or stale for {profile} on {target}. Build without --locked to update it.",
+            path.display()
+        ));
+    }
+    Ok(Some(Update {
+        path,
+        key,
+        resolution,
+    }))
+}
+
+fn graph(packages: &[Manifest]) -> toml::Value {
+    toml::Value::Array(
+        packages
+            .iter()
+            .enumerate()
+            .map(|(id, package)| {
+                let edges = package.dependencies.iter().map(|dep| {
+                    let target = packages.iter().position(|p| p.root == dep.root).unwrap();
+                    (
+                        dep.alias.clone(),
+                        toml::Value::Table(toml::Table::from_iter([
+                            ("package".to_owned(), toml::Value::Integer(target as i64)),
+                            ("origin".to_owned(), toml::Value::String(dep.origin.clone())),
+                        ])),
+                    )
+                });
+                toml::Value::Table(toml::Table::from_iter([
+                    ("id".to_owned(), toml::Value::Integer(id as i64)),
+                    (
+                        "edition".to_owned(),
+                        toml::Value::Integer(i64::from(package.edition)),
+                    ),
+                    (
+                        "dependencies".to_owned(),
+                        toml::Value::Table(toml::Table::from_iter(edges)),
+                    ),
+                ]))
+            })
+            .collect(),
+    )
+}
+
+pub struct Update {
+    path: PathBuf,
+    key: String,
+    resolution: toml::Value,
+}
+
+impl Update {
+    pub fn write(self) -> Result<(), String> {
+        let parent = self.path.parent().unwrap();
+        let lease = parent.join(".cdt.lock-write");
+        // Serialize the short read/modify/rename step without holding a lock during compilation.
+        let mut acquired = false;
+        for _ in 0..100 {
+            match fs::create_dir(&lease) {
+                Ok(()) => {
+                    acquired = true;
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => return Err(format!("cannot lock {}: {error}", self.path.display())),
+            }
+        }
+        if !acquired {
+            return Err(format!(
+                "another process is updating {}",
+                self.path.display()
+            ));
+        }
+        let result = self.replace(parent);
+        let release = fs::remove_dir(&lease);
+        result.and_then(|()| release.map_err(|error| format!("cannot release cdt.lock: {error}")))
+    }
+
+    fn replace(&self, parent: &Path) -> Result<(), String> {
+        let mut lock = match fs::read_to_string(&self.path) {
+            Ok(source) => source
+                .parse::<toml::Table>()
+                .map_err(|error| error.to_string())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(error) => return Err(error.to_string()),
+        };
+        lock.insert("version".into(), toml::Value::Integer(1));
+        lock.entry("resolutions".to_owned())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or("cdt.lock [resolutions] must be a table")?
+            .insert(self.key.clone(), self.resolution.clone());
+        let scratch = Scratch::new(parent).map_err(|error| error.to_string())?;
+        let temp = scratch.path().join("cdt.lock");
+        fs::write(&temp, lock.to_string())
+            .and_then(|()| fs::rename(&temp, &self.path))
+            .map_err(|error| format!("cannot write {}: {error}", self.path.display()))
+    }
+}

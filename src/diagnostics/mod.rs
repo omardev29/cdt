@@ -8,7 +8,10 @@ pub struct Position {
     pub column: usize,
 }
 
-pub fn render_errors(errors: &[Diagnostic], path: &Path, source: &str) -> String {
+pub fn render_with<'a>(
+    errors: &[Diagnostic],
+    origin: impl Fn(Position) -> (usize, &'a Path, &'a str),
+) -> String {
     use fmt::Write as _;
     use std::collections::HashSet;
     const LIMIT: usize = 5;
@@ -19,7 +22,7 @@ pub fn render_errors(errors: &[Diagnostic], path: &Path, source: &str) -> String
             if !output.is_empty() {
                 output.push('\n');
             }
-            output.push_str(&error.render(path, source));
+            output.push_str(&error.render(&origin));
         }
     }
     if seen.len() > LIMIT {
@@ -72,10 +75,17 @@ impl Diagnostic {
         self
     }
 
-    pub fn render(&self, path: &Path, source: &str) -> String {
+    fn render<'a>(&self, origin: &impl Fn(Position) -> (usize, &'a Path, &'a str)) -> String {
         use fmt::Write as _;
-        let mut output = format!("{}:{self}", path.display());
-        if let Some(line) = source.lines().nth(self.position.line - 1) {
+        let (offset, path, source) = origin(self.position);
+        let line = self.position.line - offset;
+        let mut output = format!(
+            "{}:{line}:{}: error: {}",
+            path.display(),
+            self.position.column,
+            self.message
+        );
+        if let Some(line) = source.lines().nth(line - 1) {
             let column = self.position.column - 1;
             let prefix: String = line
                 .char_indices()
@@ -96,11 +106,12 @@ impl Diagnostic {
             .unwrap();
         }
         for (position, note) in &self.notes {
+            let (offset, path, _) = origin(*position);
             write!(
                 output,
                 "\n  = note: {}:{}:{}: {note}",
                 path.display(),
-                position.line,
+                position.line - offset,
                 position.column
             )
             .unwrap();

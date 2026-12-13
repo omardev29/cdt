@@ -1,0 +1,235 @@
+use std::collections::HashSet;
+
+use crate::{
+    diagnostics::{Diagnostic, Position},
+    syntax::ast::{self, Expression, ExpressionKind as E, Pattern, Statement, StatementKind as S},
+};
+
+use super::{Names, using};
+
+type Locals = HashSet<String>;
+
+pub(super) fn rewrite_block(
+    body: &mut Vec<Statement>,
+    symbols: &Names,
+    locals: Locals,
+) -> Result<(), Diagnostic> {
+    block(body, symbols.clone(), locals, &mut resolve)
+}
+
+pub(super) fn rewrite_expression(
+    value: &mut Expression,
+    symbols: &Names,
+    locals: &Locals,
+) -> Result<(), Diagnostic> {
+    expression(value, symbols, locals, &mut resolve)
+}
+
+fn resolve(
+    name: &mut String,
+    position: Position,
+    symbols: &Names,
+    locals: &Locals,
+    _call: bool,
+) -> Result<(), Diagnostic> {
+    if !locals.contains(name) {
+        if let Some(resolved) = symbols.get(name) {
+            *name = resolved.clone();
+        } else if name.contains('.') {
+            return Err(Diagnostic::new(
+                position,
+                format!("qualified symbol '{name}' is not visible"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn dependencies(
+    value: &Expression,
+    functions: &[ast::Function],
+    macros: &[ast::Macro],
+) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut calls = Vec::new();
+    let mut visit = |name: &mut String, _, _: &Names, locals: &Locals, call| {
+        if !locals.contains(name) {
+            if call {
+                calls.push(name.clone());
+            } else {
+                names.push(name.clone());
+            }
+        }
+        Ok(())
+    };
+    expression(
+        &mut value.clone(),
+        &Names::new(),
+        &Locals::new(),
+        &mut visit,
+    )
+    .unwrap();
+    let mut seen = Locals::new();
+    while let Some(call) = calls.pop() {
+        if !seen.insert(call.clone()) {
+            continue;
+        }
+        let mut visit = |name: &mut String, _, _: &Names, locals: &Locals, call| {
+            if !locals.contains(name) {
+                if call {
+                    calls.push(name.clone());
+                } else {
+                    names.push(name.clone());
+                }
+            }
+            Ok(())
+        };
+        for function in functions
+            .iter()
+            .filter(|function| function.name == call || function.aliases.contains(&call))
+        {
+            let locals = function
+                .parameters
+                .iter()
+                .map(|param| param.name.clone())
+                .collect();
+            block(&mut function.body.clone(), Names::new(), locals, &mut visit).unwrap();
+        }
+        for definition in macros.iter().filter(|definition| definition.name == call) {
+            let locals = Locals::from([definition.parameter.clone()]);
+            expression(
+                &mut definition.body.clone(),
+                &Names::new(),
+                &locals,
+                &mut visit,
+            )
+            .unwrap();
+        }
+    }
+    names
+}
+
+fn block(
+    body: &mut Vec<Statement>,
+    mut symbols: Names,
+    mut locals: Locals,
+    visit: &mut impl FnMut(&mut String, Position, &Names, &Locals, bool) -> Result<(), Diagnostic>,
+) -> Result<(), Diagnostic> {
+    for statement in &mut *body {
+        match &mut statement.kind {
+            S::Using(path) => {
+                using(&mut symbols, path)?;
+            }
+            S::Bind { name, value, .. } => {
+                expression(value, &symbols, &locals, visit)?;
+                locals.insert(name.clone());
+            }
+            S::Assign { name, value } => {
+                visit(name, statement.position, &symbols, &locals, false)?;
+                expression(value, &symbols, &locals, visit)?;
+            }
+            S::Return(Some(value))
+            | S::Throw(value)
+            | S::Output { value, .. }
+            | S::Discard(value) => {
+                expression(value, &symbols, &locals, visit)?;
+            }
+            S::If { arms, alternative } => {
+                for (condition, inner) in arms {
+                    expression(condition, &symbols, &locals, visit)?;
+                    block(inner, symbols.clone(), locals.clone(), visit)?;
+                }
+                block(alternative, symbols.clone(), locals.clone(), visit)?;
+            }
+            S::While { condition, body } => {
+                expression(condition, &symbols, &locals, visit)?;
+                block(body, symbols.clone(), locals.clone(), visit)?;
+            }
+            S::For {
+                name,
+                iterable,
+                end,
+                body,
+                ..
+            } => {
+                expression(iterable, &symbols, &locals, visit)?;
+                if let Some(value) = end {
+                    expression(value, &symbols, &locals, visit)?;
+                }
+                let mut inner = locals.clone();
+                inner.insert(name.clone());
+                block(body, symbols.clone(), inner, visit)?;
+            }
+            S::Try(body, catches) => {
+                block(body, symbols.clone(), locals.clone(), visit)?;
+                for catch in catches {
+                    let mut inner = locals.clone();
+                    inner.insert(catch.name.clone());
+                    block(&mut catch.body, symbols.clone(), inner, visit)?;
+                }
+            }
+            S::Match(value, arms) => {
+                expression(value, &symbols, &locals, visit)?;
+                for arm in arms {
+                    let mut inner = locals.clone();
+                    if let Pattern::Binding(binding) | Pattern::Tag(_, Some(binding)) = &arm.pattern
+                    {
+                        inner.insert(binding.name.clone());
+                    }
+                    if let Some(guard) = &mut arm.guard {
+                        expression(guard, &symbols, &inner, visit)?;
+                    }
+                    block(&mut arm.body, symbols.clone(), inner, visit)?;
+                }
+            }
+            S::Return(None) | S::Break | S::Continue => {}
+        }
+    }
+    body.retain(|stmt| !matches!(stmt.kind, S::Using(_)));
+    Ok(())
+}
+
+fn expression(
+    value: &mut Expression,
+    symbols: &Names,
+    locals: &Locals,
+    visit: &mut impl FnMut(&mut String, Position, &Names, &Locals, bool) -> Result<(), Diagnostic>,
+) -> Result<(), Diagnostic> {
+    match &mut value.kind {
+        E::Name(name) => visit(name, value.position, symbols, locals, false)?,
+        E::Call(name, arguments) => {
+            visit(name, value.position, symbols, locals, true)?;
+            for item in arguments {
+                expression(&mut item.value, symbols, locals, visit)?;
+            }
+        }
+        E::Unary(_, value)
+        | E::Convert { value, .. }
+        | E::Propagate(value)
+        | E::RangeMember(value, _) => {
+            expression(value, symbols, locals, visit)?;
+        }
+        E::Binary(left, _, right) | E::RangeIndex(left, right) | E::RangeSearch(left, _, right) => {
+            expression(left, symbols, locals, visit)?;
+            expression(right, symbols, locals, visit)?;
+        }
+        E::Select { condition, yes, no } => {
+            for item in [condition, yes, no] {
+                expression(item, symbols, locals, visit)?;
+            }
+        }
+        E::Range(items) => {
+            for item in items {
+                expression(item, symbols, locals, visit)?;
+            }
+        }
+        E::RangeSlice(value, limits) => {
+            expression(value, symbols, locals, visit)?;
+            for item in limits.iter_mut().flatten() {
+                expression(item, symbols, locals, visit)?;
+            }
+        }
+        E::Integer(_) | E::Float(_) | E::Boolean(_) | E::Text(_) => {}
+    }
+    Ok(())
+}

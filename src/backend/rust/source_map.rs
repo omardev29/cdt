@@ -1,24 +1,49 @@
-use std::{fmt::Write as _, path::Path};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
 
 use crate::diagnostics::Position;
 
 #[derive(Default)]
-pub struct SourceMap(Vec<(usize, Position)>);
+pub struct SourceMap {
+    positions: Vec<(usize, Position)>,
+    files: Vec<(usize, PathBuf)>,
+}
 
 impl SourceMap {
     pub fn record(&mut self, generated_line: usize, source: Position) {
-        self.0.push((generated_line, source));
+        self.positions.push((generated_line, source));
+    }
+
+    pub fn set_files(&mut self, files: impl IntoIterator<Item = (usize, PathBuf)>) {
+        self.files = files.into_iter().collect();
+    }
+
+    fn original<'a>(&'a self, position: Position, default: &'a Path) -> (&'a Path, usize) {
+        self.files
+            .iter()
+            .rev()
+            .find(|(offset, _)| *offset < position.line)
+            .map_or((default, position.line), |(offset, path)| {
+                (path, position.line - offset)
+            })
     }
 
     pub fn serialize(&self) -> String {
-        let mut output = String::from("rust_line\tcdelta_line\tcdelta_byte_column\n");
-        for (generated_line, position) in &self.0 {
-            writeln!(
-                output,
-                "{generated_line}\t{}\t{}",
-                position.line, position.column
-            )
-            .unwrap();
+        let multiple = self.files.len() > 1;
+        let mut output = String::from("rust_line\tcdelta_line\tcdelta_byte_column");
+        if multiple {
+            output.push_str("\tcdelta_file");
+        }
+        output.push('\n');
+        for (generated_line, position) in &self.positions {
+            let (path, line) = self.original(*position, Path::new(""));
+            write!(output, "{generated_line}\t{line}\t{}", position.column).unwrap();
+            if multiple {
+                write!(output, "\t{}", path.display()).unwrap();
+            }
+            output.push('\n');
         }
         output
     }
@@ -34,17 +59,18 @@ impl SourceMap {
                     return line.to_owned();
                 };
                 let Some(position) = line_number.parse::<usize>().ok().and_then(|line| {
-                    self.0
+                    self.positions
                         .binary_search_by_key(&line, |(generated, _)| *generated)
                         .ok()
-                        .map(|index| self.0[index].1)
+                        .map(|index| self.positions[index].1)
                 }) else {
                     return line.to_owned();
                 };
+                let (source, original) = self.original(position, source);
                 format!(
                     "{line} (C∆ source {}:{}:{})",
                     source.display(),
-                    position.line,
+                    original,
                     position.column
                 )
             })

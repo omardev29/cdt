@@ -44,6 +44,12 @@ pub(super) fn register(functions: &[ast::Function]) -> Result<Overloads<'_>, Dia
             }
         }
         group.push((id, function));
+        for alias in &function.aliases {
+            groups
+                .entry(alias.as_str())
+                .or_default()
+                .push((id, function));
+        }
     }
     Ok(groups)
 }

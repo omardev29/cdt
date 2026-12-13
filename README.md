@@ -48,3 +48,18 @@ CDT_TEST_SEED=42 cargo test --workspace --frozen --release
 ```
 
 The default run varies bounded inputs in most language cases. Failures report the program and seed for replay. The language suite compiles and executes Linux binaries. CLI diagnostics and the offline generated Rust project are checked separately.
+
+## Modules and packages
+
+Version 0.5 resolves C∆ modules from the manifest's source root. The default is
+`src/` when present, otherwise the manifest directory. Use `import`, `using`,
+and `export` with functions and module constants. A package can specify
+`[package].entry` for `cdt` invocations without an input file. Dependency changes
+update the selected resolution in `cdt.lock`. Use `--locked` to require an
+existing matching resolution.
+
+C∆ dependencies support a relative `path` or `git` with a full commit `rev`.
+Git is required only when resolving Git dependencies. Checkouts are cached
+under `.cdt/git/` in the workspace. An entry can also select a `target`,
+a `profile` of `debug` or `release`, and a Boolean `cfg` name with optional
+`!` negation. Dependencies use their own edition and directive configuration.

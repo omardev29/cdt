@@ -28,4 +28,4 @@ pub fn run() -> ExitCode {
     }
 }
 
-pub use options::{Mode, Options};
+pub use options::{Mode, Options, native_linux_target};

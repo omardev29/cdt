@@ -3,12 +3,15 @@ use crate::{
     ir::{Number, Operator, RangeMember, RangeSearch, Type},
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Program {
     pub result: Type,
     pub position: Position,
     pub script: bool,
     pub globals: Vec<Statement>,
+    pub imports: Vec<Import>,
+    pub using: Vec<(bool, Path)>,
+    pub exported_values: std::collections::HashSet<String>,
     pub functions: Vec<Function>,
     pub macros: Vec<Macro>,
     pub body: Vec<Statement>,
@@ -21,13 +24,13 @@ pub struct Macro {
     pub body: Expression,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Statement {
     pub position: Position,
     pub kind: StatementKind,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum StatementKind {
     Bind {
         name: String,
@@ -64,6 +67,7 @@ pub enum StatementKind {
     },
     Return(Option<Expression>),
     Throw(Expression),
+    Using(Path),
     Try(Vec<Statement>, Vec<Catch>),
     Match(Expression, Vec<MatchArm>),
     Break,
@@ -104,8 +108,10 @@ pub enum ExpressionKind {
     RangeSearch(Box<Expression>, RangeSearch, Box<Expression>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Function {
+    pub exported: bool,
+    pub aliases: Vec<String>,
     pub name: String,
     pub position: Position,
     pub parameters: Vec<Parameter>,
@@ -113,7 +119,7 @@ pub struct Function {
     pub body: Vec<Statement>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Parameter {
     pub name: String,
     pub position: Position,
@@ -128,7 +134,7 @@ pub struct Argument {
     pub value: Expression,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Catch {
     pub name: String,
     pub position: Position,
@@ -136,7 +142,7 @@ pub struct Catch {
     pub body: Vec<Statement>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MatchArm {
     pub position: Position,
     pub pattern: Pattern,
@@ -144,7 +150,7 @@ pub struct MatchArm {
     pub body: Vec<Statement>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Pattern {
     Wildcard,
     Binding(PatternBinding),
@@ -152,9 +158,28 @@ pub enum Pattern {
     Tag(crate::ir::Tag, Option<PatternBinding>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PatternBinding {
     pub name: String,
     pub ty: Type,
     pub position: Position,
+}
+
+#[derive(Debug, Clone)]
+pub struct Path {
+    pub parts: Vec<String>,
+    pub position: Position,
+}
+
+#[derive(Debug, Clone)]
+pub struct Import {
+    pub path: Path,
+    pub alias: ImportAlias,
+}
+
+#[derive(Debug, Clone)]
+pub enum ImportAlias {
+    Default,
+    Name(String),
+    Star,
 }

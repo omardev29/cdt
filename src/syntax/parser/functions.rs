@@ -7,23 +7,51 @@ use crate::{
 use super::{Kind, Parser, Program, StatementKind};
 
 impl Parser {
-    pub(super) fn program(&mut self, script: bool) -> Result<Program, Diagnostic> {
+    pub(super) fn program(&mut self, script: bool, module: bool) -> Result<Program, Diagnostic> {
         let position = self.peek().position;
         let mut program = Program {
             result: Type::Void,
             position,
             script,
             globals: Vec::new(),
+            imports: Vec::new(),
+            using: Vec::new(),
+            exported_values: Default::default(),
             functions: Vec::new(),
             macros: Vec::new(),
             body: Vec::new(),
         };
         let mut main = false;
         while self.peek().kind != Kind::End {
+            let exported = self.take_if(&Kind::Export);
+            if !exported && self.take_if(&Kind::Import) {
+                program.imports.push(self.import()?);
+                continue;
+            }
+            if self.take_if(&Kind::Using) {
+                let path = self.symbol_path()?;
+                self.imported_names
+                    .insert(path.parts.last().unwrap().clone());
+                self.expect(Kind::Newline, "expected a newline after using")?;
+                program.using.push((exported, path));
+                continue;
+            }
+            if exported
+                && !matches!(
+                    self.peek().kind,
+                    Kind::Func | Kind::Const | Kind::Constexpr | Kind::Inline
+                )
+            {
+                return Err(Diagnostic::new(
+                    self.peek().position,
+                    "expected an exportable declaration",
+                ));
+            }
             if self.peek().kind == Kind::Func {
-                let function = self.function()?;
+                let function = self.function(exported)?;
                 if function.name == "main" {
                     if script
+                        || module
                         || main
                         || !function.parameters.is_empty()
                         || !matches!(function.result, Type::Void | Type::INT)
@@ -40,7 +68,7 @@ impl Parser {
                 } else {
                     program.functions.push(function);
                 }
-            } else if script {
+            } else if script && !exported {
                 self.recovering_line(&mut program.body, &Kind::End);
             } else if matches!(
                 self.peek().kind,
@@ -53,6 +81,21 @@ impl Parser {
                         "'auto' declares local variables. Use it inside a function or script.",
                     ));
                 }
+                if exported {
+                    if let StatementKind::Bind {
+                        name,
+                        mutable: false,
+                        ..
+                    } = &declaration.kind
+                    {
+                        program.exported_values.insert(name.clone());
+                    } else {
+                        return Err(Diagnostic::new(
+                            declaration.position,
+                            "only immutable module bindings can be exported",
+                        ));
+                    }
+                }
                 program.globals.push(declaration);
                 self.expect(Kind::Newline, "expected a newline after module constant")?;
             } else {
@@ -63,7 +106,7 @@ impl Parser {
                 unreachable!("non-function token");
             }
         }
-        if !script && !main {
+        if !script && !module && !main {
             return Err(Diagnostic::new(
                 position,
                 "an executable requires 'func main() -> void:'",
@@ -72,7 +115,7 @@ impl Parser {
         Ok(program)
     }
 
-    fn function(&mut self) -> Result<Function, Diagnostic> {
+    fn function(&mut self, exported: bool) -> Result<Function, Diagnostic> {
         let position = self.tokens.next().unwrap().position;
         let name = self.name()?;
         self.expect(Kind::LeftParen, "expected '(' after function name")?;
@@ -130,6 +173,8 @@ impl Parser {
         let result = self.type_name()?;
         let body = self.block()?;
         Ok(Function {
+            exported,
+            aliases: Vec::new(),
             name,
             position,
             parameters,

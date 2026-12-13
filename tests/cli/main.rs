@@ -35,6 +35,9 @@ fn checks_without_linking_and_accepts_explicit_native_target() {
         "gnu"
     };
     let triple = format!("{}-unknown-linux-{target_env}", std::env::consts::ARCH);
+    std::fs::write(case.path("cdt.toml"), "").unwrap();
+    let prepared = case.cdt(&["--check", "--target", &triple, "program.cdt"]);
+    assert!(prepared.status.success(), "{}", stderr(&prepared));
     let checked = case.cdt(&[
         "--check",
         "--target",

@@ -1,5 +1,5 @@
 mod project;
-mod scratch;
+pub(crate) mod scratch;
 
 use std::{
     env, fs,
@@ -9,19 +9,17 @@ use std::{
 use crate::{
     backend::rust,
     cli::{Mode, Options},
-    config, diagnostics, semantics, syntax,
+    packages, semantics,
 };
 
 use scratch::Scratch;
 
 pub fn compile(options: &Options) -> Result<(), String> {
-    let source = fs::read_to_string(&options.input)
-        .map_err(|error| format!("{}: error: {error}", options.input.display()))?;
-    let flags = config::flags(options)?;
-    let program = syntax::parse(&source, options.script, &flags)
-        .and_then(|program| semantics::check(program).map_err(|error| vec![error]))
-        .map_err(|errors| diagnostics::render_errors(&errors, &options.input, &source))?;
-    let rust = rust::emit(&program, options.verbose);
+    let loaded = packages::load(options)?;
+    let program =
+        semantics::check(loaded.program).map_err(|error| loaded.sources.render(&[error]))?;
+    let mut rust = rust::emit(&program, options.verbose);
+    rust.source_map.set_files(loaded.sources.maps());
 
     if options.mode == Mode::Emit {
         let path = options
@@ -34,8 +32,9 @@ pub fn compile(options: &Options) -> Result<(), String> {
                 path.display()
             )
         })?;
-        return project::write(&path, &rust, options.optimization)
-            .map_err(|error| format!("cannot write Rust project '{}': {error}", path.display()));
+        project::write(&path, &rust, options.optimization)
+            .map_err(|e| format!("cannot write Rust project '{}': {e}", path.display()))?;
+        return loaded.lock.map_or(Ok(()), |lock| lock.write());
     }
 
     let workspace = Scratch::new(&env::temp_dir())
@@ -43,6 +42,9 @@ pub fn compile(options: &Options) -> Result<(), String> {
     project::write(workspace.path(), &rust, options.optimization)
         .map_err(|e| format!("cannot write temporary Rust project: {e}"))?;
     project::run_cargo(workspace.path(), options, &rust.source_map)?;
+    if let Some(lock) = loaded.lock {
+        lock.write()?;
+    }
 
     if options.mode == Mode::Build {
         let output = options

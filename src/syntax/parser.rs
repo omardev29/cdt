@@ -10,13 +10,18 @@ use super::{
 
 mod flow;
 mod functions;
+mod modules;
 mod range;
 
 pub const PRELUDE_CALLS: [&str; 5] = ["print", "println", "convert", "range", "len"];
 
-pub fn parse_recovering(tokens: Vec<Token>, script: bool) -> Result<Program, Vec<Diagnostic>> {
+pub fn parse_recovering(
+    tokens: Vec<Token>,
+    script: bool,
+    module: bool,
+) -> Result<Program, Vec<Diagnostic>> {
     let mut parser = Parser::new(tokens);
-    let program = parser.program(script);
+    let program = parser.program(script, module);
     match (program, parser.errors.is_empty()) {
         (Ok(program), true) => Ok(program),
         (Ok(_), false) => Err(parser.errors),
@@ -37,6 +42,7 @@ pub fn parse_expression(tokens: Vec<Token>) -> Result<Expression, Diagnostic> {
 struct Parser {
     tokens: Tokens,
     function_names: std::collections::HashSet<String>,
+    imported_names: std::collections::HashSet<String>,
     errors: Vec<Diagnostic>,
 }
 
@@ -51,6 +57,7 @@ impl Parser {
                 })
                 .collect(),
             tokens: Tokens(tokens.into()),
+            imported_names: std::collections::HashSet::new(),
             errors: Vec::new(),
         }
     }
@@ -312,6 +319,11 @@ impl Parser {
             StatementKind::Break
         } else if self.take_if(&Kind::Continue) {
             StatementKind::Continue
+        } else if self.take_if(&Kind::Using) {
+            let path = self.symbol_path()?;
+            self.imported_names
+                .insert(path.parts.last().unwrap().clone());
+            StatementKind::Using(path)
         } else if self.take_if(&Kind::Throw) {
             StatementKind::Throw(self.expression(0)?)
         } else if self.take_if(&Kind::Return) {
@@ -326,7 +338,10 @@ impl Parser {
                 "a function declaration is not supported here in this release of cdt",
             ));
         } else {
-            let name = self.name()?;
+            let mut name = self.name()?;
+            if self.imported_names.contains(&name) {
+                self.qualified_tail(&mut name)?;
+            }
             if self.take_if(&Kind::Assign) {
                 StatementKind::Assign {
                     name,
@@ -351,10 +366,14 @@ impl Parser {
                         kind: ExpressionKind::Binary(left, operator, right),
                     },
                 }
-            } else if matches!(
+            } else if (matches!(
                 name.as_str(),
                 "convert" | "range" | "len" | "Some" | "None" | "Ok" | "Err"
             ) || self.function_names.contains(&name)
+                || self.imported_names.contains(&name)
+                || name.contains('.')
+                || self.imported_names.contains("*"))
+                && !matches!(name.as_str(), "print" | "println")
             {
                 let value = self.call(name, position)?;
                 let value = self.postfix(value, 0)?;
@@ -603,7 +622,17 @@ impl Parser {
             let position = self.peek().position;
             if self.take_if(&Kind::LeftBracket) {
                 value = self.range_subscript(value, position)?;
-            } else if self.take_if(&Kind::Dot) {
+            } else if self.peek().kind == Kind::Dot {
+                if let ExpressionKind::Name(name) = &mut value.kind
+                    && self.imported_names.contains(name)
+                {
+                    self.qualified_tail(name)?;
+                    if self.peek().kind == Kind::LeftParen {
+                        value = self.call(std::mem::take(name), value.position)?;
+                    }
+                    continue;
+                }
+                self.take_if(&Kind::Dot);
                 value = self.range_member(value)?;
             } else if minimum <= 15 && self.take_if(&Kind::Question) {
                 value = Expression {

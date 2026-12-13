@@ -10,6 +10,9 @@ pub enum Kind {
     Float(String),
     Text(String),
     Func,
+    Import,
+    Export,
+    Using,
     Throw,
     Try,
     Catch,
@@ -248,6 +251,9 @@ fn identifier_byte(byte: u8) -> bool {
 fn identifier(text: &str) -> Kind {
     match text {
         "func" => Kind::Func,
+        "import" => Kind::Import,
+        "export" => Kind::Export,
+        "using" => Kind::Using,
         "throw" => Kind::Throw,
         "try" => Kind::Try,
         "catch" => Kind::Catch,
@@ -276,8 +282,8 @@ fn identifier(text: &str) -> Kind {
         "xor" => Kind::Operator(Operator::Xor),
         "xnor" => Kind::Operator(Operator::Xnor),
         "not" => Kind::Operator(Operator::Not),
-        "import" | "export" | "using" | "class" | "abstract" | "extends" | "override"
-        | "private" | "public" | "enum" | "self" | "super" | "null" => Kind::Reserved,
+        "class" | "abstract" | "extends" | "override" | "private" | "public" | "enum" | "self"
+        | "super" | "null" => Kind::Reserved,
         _ => Kind::Identifier(text.to_owned()),
     }
 }

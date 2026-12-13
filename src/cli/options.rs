@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-pub const HELP: &str = "Usage: cdt [options] <file.cdt>\n\n\
+pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n\n\
     --script             Treat the file as top-level statements\n\
     --release            Build the native executable in release mode\n\
     -O0..-O3, -Os, -Oz   Set Rust's optimization level\n\
@@ -10,6 +10,8 @@ pub const HELP: &str = "Usage: cdt [options] <file.cdt>\n\n\
     --check              Check source and generated Rust without linking\n\
     -std=2027            Select the C∆ 2027 draft\n\
     --target TRIPLE      Select this compiler's native Linux target\n\
+    --locked             Require a matching package lockfile
+\
     --cfg NAME=BOOL      Set a Boolean directive flag\n\
     --deny-unsafe        Forbid unsafe code in the emitted project\n\
     --help               Show usage\n\
@@ -29,6 +31,8 @@ pub enum Mode {
 }
 
 pub struct Options {
+    pub locked: bool,
+    pub edition: Option<u16>,
     pub input: PathBuf,
     pub output: Option<PathBuf>,
     pub mode: Mode,
@@ -52,6 +56,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     let mut target = None;
     let mut flags = true;
     let mut configured = BTreeMap::new();
+    let mut locked = false;
+    let mut edition = None;
     while let Some(argument) = args.next() {
         match (flags, argument.to_str()) {
             (true, Some("--")) => flags = false,
@@ -60,7 +66,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             (true, Some("--script")) => script = true,
             (true, Some("--release")) => release = true,
             (true, Some("-verbose-rust")) => verbose = true,
-            (true, Some("--deny-unsafe" | "--locked" | "-std=2027")) => {}
+            (true, Some("--deny-unsafe")) => {}
+            (true, Some("--locked")) => locked = true,
+            (true, Some("-std=2027")) => edition = Some(2027),
             (true, Some("-R")) => mode = set_mode(mode, Mode::Emit)?,
             (true, Some("--check")) => mode = set_mode(mode, Mode::Check)?,
             (true, Some("--cfg")) => {
@@ -137,7 +145,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         return Err("'-o' cannot be used with '--check'".into());
     }
     Ok(Action::Compile(Options {
-        input: input.ok_or("an input file is required in this release of cdt")?,
+        locked,
+        edition,
+        input: match input {
+            Some(input) => input,
+            None => crate::packages::default_entry()?,
+        },
         output,
         mode,
         script,
@@ -157,7 +170,7 @@ fn set_mode(current: Mode, requested: Mode) -> Result<Mode, String> {
     }
 }
 
-fn native_linux_target() -> String {
+pub fn native_linux_target() -> String {
     let environment = if cfg!(target_env = "musl") {
         "musl"
     } else {

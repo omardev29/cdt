@@ -180,6 +180,7 @@ impl Checker<'_> {
         let position = statement.position;
         let mut returns = false;
         let kind = match &statement.kind {
+            Source::Using(_) => unreachable!("module linker resolves using declarations"),
             Source::Bind {
                 name,
                 name_position,

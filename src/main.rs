@@ -6,6 +6,7 @@ mod config;
 mod diagnostics;
 mod driver;
 mod ir;
+mod packages;
 mod semantics;
 mod stdlib;
 mod syntax;
