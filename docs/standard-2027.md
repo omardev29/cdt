@@ -1,6 +1,6 @@
 # C∆ 2027 draft standard
 
-**Status: open draft.** C∆ is a statically typed language with explicit declaration types, ownership inference, and tab-indented blocks. cdt is its planned transpiler, with a Rust backend. This document consolidates the C∆ 2027 draft in English from the [Spanish design at revision 1202790](https://github.com/omardev29/cdelta/tree/120279075cd9b8303aae0ae316c562842fef0a75). Backend implementation notes and optional verification describe cdt capabilities. They are separate from the language conformance contract.
+**Status: open draft.** C∆ is a statically typed language with explicit declaration types, ownership inference, and tab-indented blocks. cdt is its planned transpiler, with a Rust backend. This document consolidates the C∆ 2027 draft in English from the [Spanish design at revision cf2884d](https://github.com/omardev29/cdelta/tree/cf2884db4195336d8ad76fe923b0dc69680e55a3). Backend implementation notes and optional verification describe cdt capabilities. They are separate from the language conformance contract.
 
 ## 1. Edition selection and compatibility
 
@@ -37,7 +37,30 @@ if height > 0 and width > 0:
 
 `var name: Type = expression` introduces a mutable binding. The type and initializer are required for local variables. The initializer runs before the binding is in scope. Blocks introduce lexical scopes. Repeating a binding in the same scope is invalid, and an inner local may shadow an outer name. Reads require an initialized and available value on every reachable path. Assignment preserves the declared type. Fields follow their class construction and property rules.
 
-`const name: Type = expression` requires a compile-time value from the supported pure, total operations. This is a semantic requirement independent of `-O`. A floating calculation is accepted in a constant only when the target model guarantees its result. The host's floating behavior does not determine target constants by default.
+`const name: Type = expression` declares an immutable binding. Its initializer may depend on runtime data and evaluates once when control reaches the declaration. A module-level binding initializes once according to package initialization dependencies. Observable effects and failures are preserved. An optimizer may fold a proven initializer and inline its reads when profitable.
+
+### Mandatory static evaluation and inlining
+
+`constexpr name: Type = expression` declares an immutable binding whose initializer must be evaluated statically. Each semantically checked call to a `constexpr func` must also resolve statically, even in an ordinary expression. Arguments must be available to the evaluator, including a method receiver. A call inside a `constexpr func` can depend on that function's parameters and is evaluated with their concrete values at the enclosing invocation. cdt resolves the computation during transpilation before emitting Rust. Another conforming implementation can resolve it during compilation. The requirement holds at `-O0`. The output may materialize or represent the result, but cannot defer the required computation to execution. Failure to resolve it is a compilation error.
+
+The evaluator uses target semantics. It supports pure deterministic calculations, local mutation without external effects, calls to other `constexpr` functions, and built-in operations designated for static evaluation. I/O, clocks, randomness, FFI, and external mutable state are outside that evaluation. A `constexpr` method must resolve statically and cannot change the evaluation phase of a method it overrides. An ordinary `const` is a valid static input only when its initializer can itself be evaluated under these rules, without an optional optimization pass. Dynamic inputs, invalid operations, an escaping propagated error, and exceeded evaluation limits produce a diagnostic at the required use. An `Err` returned as data can be a valid static result. Other contexts that require constant expressions, including fixed array lengths and default arguments, retain that requirement.
+
+`inline` is an optimization hint. On a function it favors inlining its calls; on a `var`, `const`, or `constexpr` declaration it favors integrating uses or eliminating storage when that preserves behavior. The implementation preserves the number and order of effectful evaluations, mutation, identity, borrowing, and destruction. It may ignore the hint and may apply the same optimizations to unmarked declarations. A field or a concrete method can carry `inline`. In a combination of modifiers, `inline` precedes `constexpr` and `export` comes first.
+
+```cdelta
+constexpr func square(n: int) -> int:
+	return n * n
+
+export constexpr SIXTEEN: int = square(4)
+
+inline func increment(n: int) -> int:
+	return n + 1
+
+func main() -> void:
+	const sample: int = random()
+	inline const next: int = increment(sample)
+	println(next)
+```
 
 `if`, `elif`, and `else` execute the first applicable branch. Conditions require `bool`. `while` checks its condition before each iteration. `break` and `continue` affect the innermost loop. A conditional expression is `result if condition else alternative`. Its branches agree in type, and only the selected branch evaluates. `return` ends a function. A non-`void` function returns a value or leaves through an inferred error path.
 
@@ -135,7 +158,7 @@ The operation identifies the destination once, reads its previous value, evaluat
 
 `value as Type` is permitted when every value of the source type can be represented in the destination without loss. Widening an `i32` to `int` qualifies. Narrowing `int` to `i32` uses `convert(value, i32)`, even when analysis can see the specific argument. `convert(value, Type)` returns `Result[Type, ConversionError]` and checks the concrete value. It reports range, fractional, and precision loss. Non-finite floats cannot convert to integers. A floating-to-floating conversion preserves the NaN category without guaranteeing its payload. The target decides the width of `usize` before conversion checks. Use explicit truncation, rounding, or approximate operations when value changes are intended.
 
-IEEE equality makes NaN unequal to every value, including itself, and makes positive and negative zero equal. Ordered comparisons with NaN are false. `std.math.total_cmp` distinguishes signed zeros and orders NaNs.
+IEEE equality makes NaN unequal to every value, including itself, and makes positive and negative zero equal. Ordered comparisons with NaN are false. `std.math.total_cmp` distinguishes signed zeros and orders NaNs. In a mandatory static context, a floating calculation must have semantics guaranteed by the target model. If the evaluator cannot guarantee them, it reports an error. An ordinary `const` may retain the calculation at runtime. The host's floating behavior does not determine target constants by default.
 
 Arrays and slices compare length and elements in order if their elements admit equality. Dictionaries compare entries independent of insertion order, and enums compare variant and payload. Classes admit value equality only if they declare a read-only, non-propagating `func equals(other: Class) -> bool`. Reference identity is queried separately by `same_ref(a, b)`. Two absent nullable references have the same null identity.
 
@@ -197,7 +220,7 @@ A Rust backend can represent a base as a subobject and dispatch concrete calls s
 
 A package has sources, a `cdt.toml` manifest, and dependency aliases. Module paths resolve relative to the package's source root. An entry file uses the nearest manifest found in its ancestor directories. The current directory is not an implicit module search path. The frontend registers top-level types and signatures before checking bodies. Functions and types can refer across module cycles. A cycle in value initialization is rejected with its dependency path.
 
-An explicit member import can reach internal symbols from another module in the same package. `export` adds a top-level constant, function or overload, class, enum, or re-export to the package API. Class member visibility is independent of export status. `import file` introduces a module, `import file.Member` introduces a member, and `import file as *` imports exported declarations only, including within a package. Visible alias or import collisions are errors. Qualification and import aliases disambiguate.
+An explicit member import can reach internal symbols from another module in the same package. `export` adds a top-level `const` or `constexpr` binding, function or overload, class, enum, or re-export to the package API. Class member visibility is independent of export status. `import file` introduces a module, `import file.Member` introduces a member, and `import file as *` imports exported declarations only, including within a package. Visible alias or import collisions are errors. Qualification and import aliases disambiguate.
 
 `using file.Member` begins with an already visible module, resolves a qualified path with ordinary access checks, and introduces its last name from that line to the end of the current scope. It retains the symbol identity, visible overloads, and nominal types. It has no runtime value. Module-level `export using file.Member` explicitly re-exports an accessible alias. It does not expose a symbol inaccessible in its original package.
 
@@ -234,7 +257,7 @@ A workspace uses one `cdt.lock`. It records package identity, origin, revision w
 
 ## 9. Transpilation directives and constant evaluation
 
-`#if`, `#elif`, `#else`, and `#endif` each occupy a complete logical line. Conditions allow Boolean literals, built-in flags, configured names, `!`, `&&`, `||`, and parentheses. The listed operators bind in that order, strongest first. Binary directives short-circuit. Unknown option names are diagnosed during directive validation.
+`#if`, `#elif`, `#else`, and `#endif` each occupy a complete logical line. Conditions allow Boolean literals, built-in flags, configured names, indicators introduced by `#define`, `defined(NAME)`, `!`, `&&`, `||`, and parentheses. The three Boolean operators bind in that order, strongest first. Binary directives short-circuit. An unknown name is diagnosed when read as a Boolean value. `defined(NAME)` can test an absent name.
 
 | Flag | True when |
 | --- | --- |
@@ -267,19 +290,39 @@ func main() -> void:
 	#endif
 ```
 
+### Presence flags
+
+`#define NAME 0` and `#define NAME 1` register a module-level directive flag on a single logical line. An active definition affects the rest of that file. `#if NAME` tests its Boolean value. `defined(NAME)` is true for a built-in flag, a configured option, or an earlier active, visible `#define`. A flag declared with `0` is present and false. A parameterized macro can be queried with `defined` but has no Boolean flag value of its own.
+
+A flag does not create a C∆ variable or a public export. Definitions in inactive branches have no effect. The scanner rejects any duplicate among the flags, configured names, built-ins, and macro declarations visible at that point.
+
+```cdelta
+#define USE_X 1
+
+#if defined(USE_X) || defined(USE_Y)
+constexpr MODE: int = 1
+#else
+constexpr MODE: int = 0
+#endif
+```
+
+### Parameterized expression macros
+
+C∆ retains parameterized macros in recognition of C and C++. For statically evaluated typed calculations, prefer `constexpr func`. It has a checked signature, ordinary scope, and a required static result.
+
 `#define NAME(parameter) = expression` defines a single-parameter expression macro at module level on one logical line. The symbol is in scope from that definition onward in its file. A conflicting binding is invalid. The argument's static type specializes each expansion and the resulting expression is checked as C∆. Free names resolve at the definition. A hygienic temporary evaluates the argument exactly once before the macro body, even if the body uses the argument zero or multiple times. Ownership, effects, and errors follow ordinary expression analysis. Calls to earlier macros are allowed. Recursive expansion and declaration macros are outside this mechanism.
 
 ```cdelta
 #define SQUARE(x) = x ** 2
 
-const SIXTEEN: int = SQUARE(4)
+constexpr SIXTEEN: int = SQUARE(4)
 
 func main() -> void:
 	var base: int = 5
 	println(SQUARE(base))
 ```
 
-Expansion occurs at transpilation. The resulting calculation occurs at runtime unless required or proven safe to evaluate earlier. In `const` the expanded expression must satisfy constant evaluation rules. Diagnostics can report definition, invocation, and argument spans. The compiler emits the selected and expanded program. Resource limits apply to evaluation. If mandatory constant evaluation cannot complete within its budget, it reports which limit was reached. Optional optimization keeps a valid runtime calculation in the same situation.
+Expansion occurs at transpilation. The resulting calculation occurs at runtime unless required or proven safe to evaluate earlier. In a mandatory static context such as `constexpr`, the expanded expression must satisfy the static evaluation rules. Diagnostics can report definition, invocation, and argument spans. The compiler emits the selected and expanded program. Resource limits apply to evaluation. If mandatory constant evaluation cannot complete within its budget, it reports which limit was reached. Optional optimization keeps a valid runtime calculation in the same situation.
 
 ## 10. Standard library contracts
 
@@ -366,7 +409,7 @@ simple        = variable | using_alias | expression | place assignment expressio
               | "break" | "continue" ;
 assignment    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**="
               | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
-variable      = ( "var" | "const" ) name ":" type "=" expression ;
+variable      = [ "inline" ] ( "var" | "const" | "constexpr" ) name ":" type "=" expression ;
 compound      = "if" expression ":" block
                 { "elif" expression ":" block } [ "else" ":" block ]
               | "while" expression ":" block
@@ -377,11 +420,12 @@ typed_catch   = "catch" name ":" type ":" block ;
 catch_all     = "catch" name ":" block ;
 case          = "case" pattern [ "if" expression ] ":" block ;
 declaration   = import | function | class | enumeration
-              | "export" "const" name ":" type "=" expression NL
+              | "export" [ "inline" ] ( "const" | "constexpr" ) name ":" type "=" expression NL
               | "export" using_alias NL ;
 import        = "import" name { "." name } [ "as" ( name | "*" ) ] NL ;
 using_alias   = "using" name "." name { "." name } ;
-function      = [ "export" ] signature ":" block ;
+function      = [ "export" ] function_modifiers signature ":" block ;
+function_modifiers = [ "inline" ] [ "constexpr" ] ;
 signature     = "func" name [ generics ] "(" [ parameters ] ")" "->" type ;
 parameters    = function_param { "," function_param } [ "," variadic ] | variadic ;
 function_param = parameter [ "=" expression ] ;
@@ -394,9 +438,9 @@ class         = [ "export" ] [ "abstract" ] "class" name [ "extends" name ]
 class_body    = member { member } { section } | section { section } ;
 section       = visibility ":" NL member { member } ;
 visibility    = "public" | "private" ;
-member        = "var" name ":" type
+member        = [ "inline" ] "var" name ":" type
                 ( "=" expression ( NL | ":" accessors ) | ":" accessors )
-              | [ "override" ] signature ":" block
+              | [ "override" ] function_modifiers signature ":" block
               | "abstract" signature NL ;
 enumeration   = [ "export" ] "enum" name ":" NL INDENT variant { variant } DEDENT ;
 variant       = name [ "(" parameter { "," parameter } ")" ] NL ;
@@ -527,6 +571,8 @@ The compiler, Rust standard library distribution, and system toolchain are the t
 The driver selects edition, target, profile, and directives before parsing. The lexer preserves spans and trivia, and the parser uses a structural grammar with precedence parsing and recovery at line, block, and delimiter boundaries. Resolution binds imports, `using` aliases, exports, overloads, and signatures. Semantic analysis produces typed HIR, applies the ownership and error rules, and lowers to a backend-independent IR with explicit places, borrowing, moves, calls, error exits, fatal exits, and destruction. The frontend and IR do not depend on Rust's AST, types, or lifetimes.
 
 The Rust backend preserves recoverable source ranges and reconstructs structured control. It emits lifetimes and scopes implementing loans already checked by the frontend, and uses safe references and slices where possible. It respects evaluation order when a Rust surface operator would reorder effects. For example, it emits separate read, evaluate, and write operations for a compound assignment, checks a shift count before narrowing it, and returns zero for signed-minimum remainder by `-1` without invoking a failing Rust remainder. In a supported environment, rejection of emitted Rust for a conforming C∆ program is a cdt defect. A missing dependency, unavailable toolchain, or incompatible ABI is reported at its actual boundary.
+
+The required `constexpr` evaluation runs before Rust emission, including at `-O0`. Rust code contains resolved results, with no pending `constexpr` calls. Folding ordinary `const` initializers is an optional optimization. Keep runtime initialization wherever preserving behavior requires it. Record `inline` separately as a hint that can influence cdt or Rust inlining without imposing a particular emitted code shape.
 
 Optimization uses target-aware constant propagation, checked partial evaluation, range analysis, unreachable blocks, and dead computations. It preserves termination, observable effects and their order, checked failures, error flow, and destructor behavior. Known loops may be evaluated with step, memory, and recursion limits. An effect-free loop with unknown termination remains. Ranges can eliminate redundant checks or expose safe slices to Rust optimization. Known concrete receivers can permit devirtualization. Foreign calls, I/O, randomness, and clock reads remain effectful. Floating computations require a model of target rounding, signed zero, and NaN behavior before folding. Machine-level register allocation, instruction selection, and vectorization remain the backend toolchain's job.
 
