@@ -30,3 +30,10 @@
 - Vendor every third-party Rust dependency used to build or test cdt, including direct, transitive, development, build-script, proc-macro, optional, and target-specific dependencies in supported configurations. Use `cargo vendor` or commit a source copy as a local path dependency. Preserve license and origin details.
 - Commit Cargo source replacement configuration with vendored registry and Git sources. Verify a fresh checkout with a preinstalled toolchain, an empty Cargo cache, and no network using `cargo build --workspace --frozen` and `cargo test --workspace --frozen` once the workspace is implemented.
 - Keep foreign tools used by optional features separate from the core build. Document and test their supported versions in the relevant integration.
+
+## Monitoring GitHub Actions
+
+- After every push that triggers CI, start `bash .github/scripts/watch-ci.sh` from the checkout. Pass the pushed SHA as its first argument if it differs from `HEAD`.
+- The watcher uses the authenticated GitHub CLI. It subscribes to the open PRs associated with the commit through GitHub's `updateSubscription` mutation, then monitors the Linux run for that SHA. On a direct push to `main`, monitor the run itself.
+- Read a failing job's annotations as soon as the watcher reports it. Diagnose and fix the failure while the other jobs continue. Watch the replacement run and verify its conclusion before reporting the change as green.
+- To subscribe manually, open the PR's **Subscribe** control. For immediate job status outside the script, use `gh run view RUN_ID --json jobs` and inspect the failing job's annotations with `gh api repos/OWNER/REPO/check-runs/JOB_ID/annotations`.

@@ -474,30 +474,28 @@ impl Parser {
                             position,
                             format!("unsupported statement or call '{name}'"),
                         );
-                        return Err(
-                            if matches!(self.peek().kind, Kind::LeftParen | Kind::DoubleColon) {
-                                error.suggest(&name, PRELUDE_CALLS)
-                            } else {
-                                error.suggest(
-                                    &name,
-                                    [
-                                        "auto",
-                                        "var",
-                                        "const",
-                                        "constexpr",
-                                        "inline",
-                                        "return",
-                                        "while",
-                                        "for",
-                                        "if",
-                                        "elif",
-                                        "else",
-                                        "break",
-                                        "continue",
-                                    ],
-                                )
-                            },
-                        );
+                        return Err(if self.starts_call() {
+                            error.suggest(&name, PRELUDE_CALLS)
+                        } else {
+                            error.suggest(
+                                &name,
+                                [
+                                    "auto",
+                                    "var",
+                                    "const",
+                                    "constexpr",
+                                    "inline",
+                                    "return",
+                                    "while",
+                                    "for",
+                                    "if",
+                                    "elif",
+                                    "else",
+                                    "break",
+                                    "continue",
+                                ],
+                            )
+                        });
                     }
                 };
                 use crate::ir::OutputStream;
@@ -556,11 +554,7 @@ impl Parser {
                 position,
                 kind: ExpressionKind::Text(value),
             },
-            Kind::Identifier(name)
-                if matches!(self.peek().kind, Kind::LeftParen | Kind::DoubleColon) =>
-            {
-                self.call(name, position)?
-            }
+            Kind::Identifier(name) if self.starts_call() => self.call(name, position)?,
             Kind::Identifier(name) => Expression {
                 position,
                 kind: ExpressionKind::Name(name),
@@ -628,6 +622,25 @@ impl Parser {
             };
         }
         Ok(left)
+    }
+
+    fn starts_call(&self) -> bool {
+        self.tokens
+            .peek()
+            .is_some_and(|token| token.kind == Kind::LeftParen)
+            || self.has_double_colon()
+    }
+
+    fn has_double_colon(&self) -> bool {
+        match (self.tokens.0.front(), self.tokens.0.get(1)) {
+            (Some(first), Some(second)) => {
+                first.kind == Kind::Colon
+                    && second.kind == Kind::Colon
+                    && first.position.line == second.position.line
+                    && first.position.column + 1 == second.position.column
+            }
+            _ => false,
+        }
     }
 
     fn call(
@@ -742,7 +755,7 @@ impl Parser {
                     && self.imported_names.contains(name)
                 {
                     self.qualified_tail(name)?;
-                    if matches!(self.peek().kind, Kind::LeftParen | Kind::DoubleColon) {
+                    if self.starts_call() {
                         value = self.call(std::mem::take(name), value.position)?;
                     }
                     continue;

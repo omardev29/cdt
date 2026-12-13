@@ -61,9 +61,11 @@ impl Parser {
     }
 
     pub(super) fn explicit_types(&mut self) -> Result<Vec<Type>, Diagnostic> {
-        if !self.take_if(&Kind::DoubleColon) {
+        if !self.has_double_colon() {
             return Ok(Vec::new());
         }
+        self.tokens.next();
+        self.tokens.next();
         self.expect(Kind::LeftBracket, "expected '[' after '::'")?;
         let mut types = Vec::new();
         loop {

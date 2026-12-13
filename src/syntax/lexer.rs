@@ -46,7 +46,6 @@ pub enum Kind {
     RightBrace,
     Dot,
     Colon,
-    DoubleColon,
     Semicolon,
     Assign,
     Compound(Operator),
@@ -409,7 +408,6 @@ fn punctuation(text: &str) -> Option<(Kind, usize)> {
     }
     let pair = match text.as_bytes().get(..2) {
         Some(b"->") => Some(Kind::Arrow),
-        Some(b"::") => Some(Kind::DoubleColon),
         Some(b"==") => Some(Kind::Operator(Operator::Equal)),
         Some(b"!=") => Some(Kind::Operator(Operator::NotEqual)),
         Some(b"<=") => Some(Kind::Operator(Operator::LessEqual)),
