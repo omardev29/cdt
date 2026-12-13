@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use crate::{
     diagnostics::{Diagnostic, Position},
-    syntax::ast::{Expression, ExpressionKind, Operator, Program, Statement, StatementKind, Type},
+    syntax::ast::{
+        Expression, ExpressionKind, Macro, Operator, Program, Statement, StatementKind, Type,
+    },
 };
 
 pub struct CheckedProgram(Program);
@@ -18,9 +20,20 @@ impl CheckedProgram {
 pub fn check(mut program: Program) -> Result<CheckedProgram, Diagnostic> {
     let mut checker = Checker {
         result: program.result,
-        scopes: Vec::new(),
+        scopes: vec![HashMap::new()],
+        macros: program
+            .macros
+            .iter()
+            .map(|definition| (definition.name.as_str(), definition))
+            .collect(),
+        next_symbol: 0,
     };
-    let returns = checker.block(&mut program.body, true)?;
+    checker.statements(&mut program.globals, true)?;
+    let returns = if program.script {
+        checker.statements(&mut program.body, true)?
+    } else {
+        checker.block(&mut program.body, true)?
+    };
     if program.result == Type::Int && !returns {
         return Err(Diagnostic::new(
             program.position,
@@ -30,26 +43,41 @@ pub fn check(mut program: Program) -> Result<CheckedProgram, Diagnostic> {
     Ok(CheckedProgram(program))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Binding {
     declared: Type,
     mutable: bool,
+    symbol: String,
+    line: usize,
 }
 
-struct Checker {
+struct Checker<'a> {
     result: Type,
     scopes: Vec<HashMap<String, Binding>>,
+    macros: HashMap<&'a str, &'a Macro>,
+    next_symbol: usize,
 }
 
-impl Checker {
+impl Checker<'_> {
     fn block(&mut self, body: &mut [Statement], guaranteed: bool) -> Result<bool, Diagnostic> {
         self.scopes.push(HashMap::new());
+        let result = self.statements(body, guaranteed);
+        self.scopes.pop();
+        result
+    }
+
+    fn statements(&mut self, body: &mut [Statement], guaranteed: bool) -> Result<bool, Diagnostic> {
         let mut returns = false;
         for statement in body {
             returns |= self.statement(statement, guaranteed && !returns)?;
         }
-        self.scopes.pop();
         Ok(returns)
+    }
+
+    fn symbol(&mut self, name: &str) -> String {
+        let symbol = format!("{name}_{}", self.next_symbol);
+        self.next_symbol += 1;
+        symbol
     }
 
     fn binding(&self, name: &str, position: Position) -> Result<Binding, Diagnostic> {
@@ -57,7 +85,7 @@ impl Checker {
             .iter()
             .rev()
             .find_map(|scope| scope.get(name))
-            .copied()
+            .cloned()
             .ok_or_else(|| Diagnostic::new(position, format!("unknown binding '{name}'")))
     }
 
@@ -78,6 +106,13 @@ impl Checker {
                     return Err(Diagnostic::new(position, "bindings cannot have type void"));
                 }
                 self.expect(value, *declared, guaranteed)?;
+                if self.scopes.len() == 1 && self.macros.contains_key(name.as_str()) {
+                    return Err(Diagnostic::new(
+                        position,
+                        format!("binding '{name}' conflicts with a macro"),
+                    ));
+                }
+                let symbol = self.symbol(name);
                 let scope = self.scopes.last_mut().unwrap();
                 if scope.contains_key(name) {
                     return Err(Diagnostic::new(
@@ -90,8 +125,11 @@ impl Checker {
                     Binding {
                         declared: *declared,
                         mutable: *mutable,
+                        symbol: symbol.clone(),
+                        line: position.line,
                     },
                 );
+                *name = symbol;
             }
             StatementKind::Assign { name, value } => {
                 let binding = self.binding(name, position)?;
@@ -102,6 +140,7 @@ impl Checker {
                     ));
                 }
                 self.expect(value, binding.declared, guaranteed)?;
+                *name = binding.symbol;
             }
             StatementKind::Output { value, newline } => {
                 let name = if *newline { "println" } else { "print" };
@@ -163,7 +202,7 @@ impl Checker {
     }
 
     fn expect(
-        &self,
+        &mut self,
         value: &mut Expression,
         expected: Type,
         guaranteed: bool,
@@ -172,7 +211,7 @@ impl Checker {
         require_type(value.position, actual, expected)
     }
 
-    fn expression(&self, value: &mut Expression, guaranteed: bool) -> Result<Type, Diagnostic> {
+    fn expression(&mut self, value: &mut Expression, guaranteed: bool) -> Result<Type, Diagnostic> {
         let position = value.position;
         match &mut value.kind {
             ExpressionKind::Integer(number) if *number > i64::MAX as u64 => Err(Diagnostic::new(
@@ -182,7 +221,25 @@ impl Checker {
             ExpressionKind::Integer(_) => Ok(Type::Int),
             ExpressionKind::Boolean(_) => Ok(Type::Bool),
             ExpressionKind::Text(_) => Ok(Type::Str),
-            ExpressionKind::Name(name) => Ok(self.binding(name, position)?.declared),
+            ExpressionKind::Name(name) => {
+                let binding = self.binding(name, position)?;
+                *name = binding.symbol;
+                Ok(binding.declared)
+            }
+            ExpressionKind::Call(name, argument) => {
+                let declared = self.expression(argument, guaranteed)?;
+                let (temporary, body, result) =
+                    self.expand(name, declared, position, guaranteed)?;
+                value.kind = ExpressionKind::Expansion {
+                    temporary,
+                    argument: argument.clone(),
+                    body: Box::new(body),
+                };
+                Ok(result)
+            }
+            ExpressionKind::Expansion { .. } => {
+                unreachable!("expansion is produced by the checker")
+            }
             ExpressionKind::Unary(operator, operand) => {
                 let expected = if *operator == Operator::Not {
                     Type::Bool
@@ -239,6 +296,53 @@ impl Checker {
                 }
             }
         }
+    }
+
+    fn expand(
+        &mut self,
+        name: &str,
+        declared: Type,
+        position: Position,
+        guaranteed: bool,
+    ) -> Result<(String, Expression, Type), Diagnostic> {
+        let definition = self
+            .macros
+            .get(name)
+            .copied()
+            .filter(|definition| definition.body.position.line < position.line)
+            .ok_or_else(|| Diagnostic::new(position, format!("no visible macro '{name}'")))?;
+        let temporary = self.symbol("macro_argument");
+        let visible = self.scopes[0]
+            .iter()
+            .filter(|(_, binding)| binding.line < definition.body.position.line)
+            .map(|(name, binding)| (name.clone(), binding.clone()))
+            .collect();
+        let parameter = Binding {
+            declared,
+            mutable: false,
+            symbol: temporary.clone(),
+            line: definition.body.position.line,
+        };
+        let caller = std::mem::replace(
+            &mut self.scopes,
+            vec![
+                visible,
+                HashMap::from([(definition.parameter.clone(), parameter)]),
+            ],
+        );
+        let mut body = definition.body.clone();
+        let result = self.expression(&mut body, guaranteed);
+        self.scopes = caller;
+        let result = result.map_err(|error| {
+            Diagnostic::new(
+                position,
+                format!(
+                    "in expansion of '{name}' ({}:{}): {}",
+                    error.position.line, error.position.column, error.message
+                ),
+            )
+        })?;
+        Ok((temporary, body, result))
     }
 }
 

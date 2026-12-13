@@ -9,7 +9,7 @@ use std::{
 use crate::{
     backend::rust,
     cli::{Mode, Options},
-    semantics, syntax,
+    config, semantics, syntax,
 };
 
 use scratch::Scratch;
@@ -17,9 +17,16 @@ use scratch::Scratch;
 pub fn compile(options: &Options) -> Result<(), String> {
     let source = fs::read_to_string(&options.input)
         .map_err(|error| format!("{}: error: {error}", options.input.display()))?;
-    let program = syntax::parse(&source, options.script)
-        .and_then(semantics::check)
-        .map_err(|error| format!("{}:{error}", options.input.display()))?;
+    let flags = config::flags(options)?;
+    let program = syntax::parse(&source, options.script, &flags)
+        .and_then(|program| semantics::check(program).map_err(|error| vec![error]))
+        .map_err(|errors| {
+            errors
+                .iter()
+                .map(|error| error.render(&options.input, &source))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
     let rust = rust::emit(&program, options.verbose);
 
     if options.mode == Mode::Emit {

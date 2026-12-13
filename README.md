@@ -1,6 +1,6 @@
 # cdt
 
-`cdt` transpiles C∆ to Rust and uses Cargo and rustc to build native executables. Version 0.1 implements the first C∆ 2027 draft subset on Linux.
+`cdt` transpiles C∆ to Rust and uses Cargo and rustc to build native executables. Version 0.2 implements the first C∆ 2027 draft subset on Linux.
 
 - [C∆ 2027 draft standard](docs/standard-2027.md)
 - [Roadmap from cdt 0.1 to 1.0](ROADMAP.md)
@@ -26,9 +26,13 @@ cargo run --frozen --manifest-path hello-rust/Cargo.toml
 
 The exported project includes a lockfile and a source copy of the console component from `cdelta-std`. Builds and tests require no registry access once the Rust toolchain is installed.
 
-## Language subset
+## Features
 
-The first milestone supports a parameterless `main` returning `void` or an integer exit status, or top-level statements in script mode. It includes typed `int`, `bool`, and `str` bindings, assignment, checked integer arithmetic, comparisons, Boolean operators, `if` / `elif` / `else`, `while`, `return`, and `print` / `println` statements. Output results are discarded in this subset. The full standard is the language target for later releases. Optimization flags control rustc's optimization level at this milestone.
+The current subset supports a parameterless `main` returning `void` or an integer exit status, or top-level statements in script mode. It includes typed `int`, `bool`, and `str` bindings, assignment, checked integer arithmetic, comparisons, Boolean operators, `if` / `elif` / `else`, `while`, `return`, and `print` / `println` statements. Output results are discarded in this subset. The full standard is the language target for later releases. Optimization flags control rustc's optimization level at this milestone.
+
+The frontend supports multiline parenthesized expressions, source diagnostics with recovery, `#if` branches, and hygienic one-parameter macros. Directives read Boolean flags from `[cfg]` in `cdt.toml` and from `--cfg NAME=true`.
+
+**Replayable generated tests.** Set `CDT_TEST_SEED` to a decimal unsigned 64-bit integer to reproduce the same generated programs and expected values. Test cases derive independent streams by name, so test order does not affect a replay.
 
 ## Tests
 

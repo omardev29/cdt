@@ -23,6 +23,7 @@ pub fn emit(program: &CheckedProgram, verbose: bool) -> String {
     } else {
         emitter.output.push_str("fn main() {\n");
     }
+    emitter.block(&program.globals, 1);
     emitter.block(&program.body, 1);
     emitter.output.push_str("}\n");
 

@@ -22,7 +22,7 @@ fn exports_an_independent_offline_rust_project() {
     ]);
     assert!(export.status.success(), "{}", stderr(&export));
     let source = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
-    assert!(source.contains(&format!("let mut v_value: i64 = {a}_i64;")));
+    assert!(source.contains(&format!("let mut v_value_0: i64 = {a}_i64;")));
     assert!(source.contains(&format!("checked_add({b}_i64)")));
     assert!(source.contains("cdelta_std::console::write_stdout"));
     assert!(source.contains("// C∆ source 2:1"));
@@ -61,4 +61,21 @@ fn emits_stable_rust_and_changes_only_annotations_in_verbose_mode() {
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(first.trim_end(), without_comments);
+}
+
+#[test]
+fn emits_one_evaluation_of_a_multiply_used_macro_argument() {
+    let mut inputs = Inputs::new("macro_once");
+    let number = inputs.next(1, 99_999);
+    let case = Case::new(&format!(
+        "#define TWICE(x) = x + x\nprintln(TWICE({number} * 2))\n"
+    ));
+    let export = case.cdt(&["--script", "-R", "-o", "rust", "program.cdt"]);
+    assert!(export.status.success(), "{}", stderr(&export));
+    let source = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
+    assert_eq!(source.matches("checked_mul").count(), 1);
+    assert!(source.contains("let v_macro_argument_"));
+    let run = cargo_project(&case.path("rust"));
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(run.stdout, format!("{}\n", number * 4).as_bytes());
 }

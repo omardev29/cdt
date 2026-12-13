@@ -12,7 +12,7 @@ fn reports_tool_version_and_usage_errors() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8(version.stdout).unwrap().trim(),
-        "cdt 0.1.0"
+        concat!("cdt ", env!("CARGO_PKG_VERSION"))
     );
     for args in [
         vec!["--check", "-R", "program.cdt"],
@@ -115,4 +115,61 @@ fn rejects_missing_int_return_and_script_entry_conflict() {
         stderr(&manual.cdt(&["--script", "program.cdt"]))
             .contains("function declaration is not supported")
     );
+}
+
+#[test]
+fn recovers_at_statement_boundaries_and_reports_multiple_errors() {
+    let case = Case::new("var a: int =\nvar b = 4\nprintln(1)\n");
+    let output = case.cdt(&["--script", "--check", "program.cdt"]);
+    let message = stderr(&output);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(message.contains("program.cdt:1:"));
+    assert!(message.contains("program.cdt:2:"));
+    assert!(message.contains("  | var b = 4"));
+}
+
+#[test]
+fn checks_directive_structure_and_conditions() {
+    for (source, expected) in [
+        ("#if true\nprintln(1)\n", "missing #endif"),
+        ("#else\n", "unmatched #else"),
+        ("#if UNKNOWN\n#endif\n", "unknown directive flag"),
+        ("#if true\n#else\n#elif false\n#endif\n", "after #else"),
+        (
+            "#define MODE 1\n#define MODE 0\n",
+            "duplicate or reserved definition",
+        ),
+        (
+            "println(1 +\n#if true\n 2)\n#endif\n",
+            "cannot interrupt an expression",
+        ),
+    ] {
+        let case = Case::new(source);
+        let output = case.cdt(&["--script", "--check", "program.cdt"]);
+        assert_eq!(output.status.code(), Some(1), "{source}");
+        assert!(stderr(&output).contains(expected), "{}", stderr(&output));
+    }
+}
+
+#[test]
+fn diagnoses_wrong_macro_scope_or_argument_type() {
+    for (source, expected) in [
+        (
+            "#define DOUBLE(x) = x + x\nprintln(DOUBLE(true))\n",
+            "in expansion of 'DOUBLE'",
+        ),
+        (
+            "#define TAKE(x) = local\nif true:\n\tvar local: int = 1\n\tprintln(TAKE(0))\n",
+            "unknown binding 'local'",
+        ),
+        (
+            "println(LATER(0))\n#define LATER(x) = x\n",
+            "no visible macro",
+        ),
+    ] {
+        let case = Case::new(source);
+        let output = case.cdt(&["--script", "--check", "program.cdt"]);
+        assert_eq!(output.status.code(), Some(1), "{source}");
+        assert!(stderr(&output).contains(expected), "{}", stderr(&output));
+    }
 }

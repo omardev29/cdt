@@ -247,3 +247,5 @@ fn compares_text_by_content() {
     let source = format!("var label: str = \"item {a}\"\nprintln(label == \"item {b}\")\n");
     inputs.expect(&source, true, &format!("{}\n", a == b), 0);
 }
+
+mod frontend;

@@ -55,7 +55,17 @@ impl Operator {
 pub struct Program {
     pub result: Type,
     pub position: Position,
+    pub script: bool,
+    pub globals: Vec<Statement>,
+    pub macros: Vec<Macro>,
     pub body: Vec<Statement>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Macro {
+    pub name: String,
+    pub parameter: String,
+    pub body: Expression,
 }
 
 #[derive(Debug)]
@@ -91,13 +101,13 @@ pub enum StatementKind {
     Return(Option<Expression>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Expression {
     pub position: Position,
     pub kind: ExpressionKind,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum ExpressionKind {
     Integer(u64),
     Boolean(bool),
@@ -105,4 +115,10 @@ pub enum ExpressionKind {
     Name(String),
     Unary(Operator, Box<Expression>),
     Binary(Box<Expression>, Operator, Box<Expression>),
+    Call(String, Box<Expression>),
+    Expansion {
+        temporary: String,
+        argument: Box<Expression>,
+        body: Box<Expression>,
+    },
 }

@@ -1,4 +1,4 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
 pub const HELP: &str = "Usage: cdt [options] <file.cdt>\n\n\
     --script             Treat the file as top-level statements\n\
@@ -10,6 +10,7 @@ pub const HELP: &str = "Usage: cdt [options] <file.cdt>\n\n\
     --check              Check source and generated Rust without linking\n\
     -std=2027            Select the C∆ 2027 draft\n\
     --target TRIPLE      Select this compiler's native Linux target\n\
+    --cfg NAME=BOOL      Set a Boolean directive flag\n\
     --deny-unsafe        Forbid unsafe code in the emitted project\n\
     --help               Show usage\n\
     --version            Show the cdt version";
@@ -36,6 +37,7 @@ pub struct Options {
     pub verbose: bool,
     pub optimization: &'static str,
     pub target: Option<String>,
+    pub flags: BTreeMap<String, bool>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String> {
@@ -49,6 +51,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     let mut optimization = None;
     let mut target = None;
     let mut flags = true;
+    let mut configured = BTreeMap::new();
     while let Some(argument) = args.next() {
         match (flags, argument.to_str()) {
             (true, Some("--")) => flags = false,
@@ -60,6 +63,31 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             (true, Some("--deny-unsafe" | "--locked" | "-std=2027")) => {}
             (true, Some("-R")) => mode = set_mode(mode, Mode::Emit)?,
             (true, Some("--check")) => mode = set_mode(mode, Mode::Check)?,
+            (true, Some("--cfg")) => {
+                let raw = args
+                    .next()
+                    .ok_or("'--cfg' requires NAME=true or NAME=false")?;
+                let text = raw.to_str().ok_or("invalid configuration flag")?;
+                let (name, value) = text
+                    .split_once('=')
+                    .ok_or("expected NAME=true or NAME=false")?;
+                if !crate::config::valid_name(name)
+                    || matches!(name, "__WIN32__" | "__UNIX__" | "__DEBUG__" | "__RELEASE__")
+                {
+                    return Err(format!("invalid or reserved configuration flag '{name}'"));
+                }
+                let value = value
+                    .parse::<bool>()
+                    .map_err(|_| "expected NAME=true or NAME=false")?;
+                if configured
+                    .insert(name.to_owned(), value)
+                    .is_some_and(|previous| previous != value)
+                {
+                    return Err(format!(
+                        "conflicting values for configuration flag '{name}'"
+                    ));
+                }
+            }
             (true, Some("-o")) => {
                 if output.is_some() {
                     return Err("'-o' was provided more than once".into());
@@ -79,7 +107,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
                     .map_err(|_| "invalid target triple")?;
                 if requested != native_linux_target() {
                     return Err(format!(
-                        "cdt 0.1 supports only its native Linux target ({})",
+                        "this release of cdt supports only its native Linux target ({})",
                         native_linux_target()
                     ));
                 }
@@ -109,7 +137,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         return Err("'-o' cannot be used with '--check'".into());
     }
     Ok(Action::Compile(Options {
-        input: input.ok_or("an input file is required in cdt 0.1")?,
+        input: input.ok_or("an input file is required in this release of cdt")?,
         output,
         mode,
         script,
@@ -117,6 +145,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         verbose,
         optimization: optimization.unwrap_or(if release { "3" } else { "0" }),
         target,
+        flags: configured,
     }))
 }
 

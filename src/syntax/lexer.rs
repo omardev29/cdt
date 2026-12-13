@@ -40,6 +40,7 @@ pub struct Token {
 pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
     let mut tokens = Vec::new();
     let mut indent = 0;
+    let mut parentheses = 0_usize;
     let mut comment = None;
     let mut end = Position { line: 1, column: 1 };
 
@@ -52,6 +53,24 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
             column: line.len() + 1,
         };
         if line_tokens.is_empty() {
+            continue;
+        }
+        let continued = parentheses != 0;
+        for token in &line_tokens {
+            match token.kind {
+                Kind::LeftParen => parentheses += 1,
+                Kind::RightParen => parentheses = parentheses.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if continued {
+            tokens.extend(line_tokens);
+            if parentheses == 0 {
+                tokens.push(Token {
+                    kind: Kind::Newline,
+                    position: end,
+                });
+            }
             continue;
         }
 
@@ -87,14 +106,22 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
         }
         indent = next;
         tokens.extend(line_tokens);
-        tokens.push(Token {
-            kind: Kind::Newline,
-            position: end,
-        });
+        if parentheses == 0 {
+            tokens.push(Token {
+                kind: Kind::Newline,
+                position: end,
+            });
+        }
     }
 
     if let Some(position) = comment {
         return Err(Diagnostic::new(position, "unterminated block comment"));
+    }
+    if parentheses != 0 {
+        return Err(Diagnostic::new(
+            end,
+            "unterminated parenthesized expression",
+        ));
     }
     for _ in 0..indent {
         tokens.push(Token {
@@ -105,6 +132,33 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
     tokens.push(Token {
         kind: Kind::End,
         position: end,
+    });
+    Ok(tokens)
+}
+
+pub fn macro_expression(source: &str, position: Position) -> Result<Vec<Token>, Diagnostic> {
+    let mut tokens = Vec::new();
+    let mut comment = None;
+    scan_line(source, position.line, &mut comment, &mut tokens).map_err(|mut error| {
+        error.position.column += position.column - 1;
+        error
+    })?;
+    if let Some(mut position_in_expression) = comment {
+        position_in_expression.column += position.column - 1;
+        return Err(Diagnostic::new(
+            position_in_expression,
+            "unterminated block comment in macro",
+        ));
+    }
+    for token in &mut tokens {
+        token.position.column += position.column - 1;
+    }
+    tokens.push(Token {
+        kind: Kind::End,
+        position: Position {
+            line: position.line,
+            column: position.column + source.len(),
+        },
     });
     Ok(tokens)
 }
@@ -237,7 +291,7 @@ fn scan_text(text: &str, position: Position) -> Result<(Kind, usize), Diagnostic
                 if characters.next_if(|(_, next)| *next == character).is_none() {
                     return Err(Diagnostic::new(
                         position,
-                        "string interpolation is not supported in cdt 0.1",
+                        "string interpolation is not supported in this release of cdt",
                     ));
                 }
                 output.push(character);

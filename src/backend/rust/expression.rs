@@ -11,6 +11,18 @@ impl Emitter {
             ExpressionKind::Name(name) => format!("v_{name}"),
             ExpressionKind::Unary(operator, operand) => self.unary(*operator, operand),
             ExpressionKind::Binary(left, operator, right) => self.binary(left, *operator, right),
+            ExpressionKind::Expansion {
+                temporary,
+                argument,
+                body,
+            } => {
+                let argument = self.expression(argument);
+                let body = self.expression(body);
+                format!("{{ let v_{temporary} = {argument}; {body} }}")
+            }
+            ExpressionKind::Call(..) => {
+                unreachable!("macro call should be expanded during checking")
+            }
         }
     }
 

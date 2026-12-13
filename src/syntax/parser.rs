@@ -5,49 +5,81 @@ use super::{
     lexer::{Kind, Token},
 };
 
-pub fn parse(tokens: Vec<Token>, script: bool) -> Result<Program, Diagnostic> {
-    let mut parser = Parser {
-        tokens: tokens.into_iter().peekable(),
-    };
-    let position = parser.peek().position;
-    let (result, body) = if script {
-        (Type::Void, parser.statements(&Kind::End)?)
-    } else {
-        parser.expect(
-            Kind::Func,
-            "expected 'func main() -> void:' or use --script",
-        )?;
-        if parser.name()? != "main" {
-            return Err(Diagnostic::new(
-                position,
-                "cdt 0.1 supports only the main function",
-            ));
+pub fn parse_recovering(tokens: Vec<Token>, script: bool) -> Result<Program, Vec<Diagnostic>> {
+    let mut parser = Parser::new(tokens);
+    let program = parser.program(script);
+    match (program, parser.errors.is_empty()) {
+        (Ok(program), true) => Ok(program),
+        (Ok(_), false) => Err(parser.errors),
+        (Err(error), _) => {
+            parser.errors.push(error);
+            Err(parser.errors)
         }
-        parser.expect(Kind::LeftParen, "expected '(' after main")?;
-        parser.expect(
-            Kind::RightParen,
-            "main does not accept parameters in cdt 0.1",
-        )?;
-        parser.expect(Kind::Arrow, "expected '->' before the return type")?;
-        let result = parser.type_name()?;
-        if result != Type::Void && result != Type::Int {
-            return Err(Diagnostic::new(position, "main must return void or int"));
-        }
-        (result, parser.block()?)
-    };
-    parser.expect(Kind::End, "unexpected content after the entry point")?;
-    Ok(Program {
-        result,
-        position,
-        body,
-    })
+    }
+}
+
+pub fn parse_expression(tokens: Vec<Token>) -> Result<Expression, Diagnostic> {
+    let mut parser = Parser::new(tokens);
+    let value = parser.expression(0)?;
+    parser.expect(Kind::End, "unexpected text after macro expression")?;
+    Ok(value)
 }
 
 struct Parser {
     tokens: std::iter::Peekable<std::vec::IntoIter<Token>>,
+    errors: Vec<Diagnostic>,
 }
 
 impl Parser {
+    fn new(tokens: Vec<Token>) -> Self {
+        Self {
+            tokens: tokens.into_iter().peekable(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn program(&mut self, script: bool) -> Result<Program, Diagnostic> {
+        let position = self.peek().position;
+        let mut globals = Vec::new();
+        let (result, body) = if script {
+            (Type::Void, self.statements(&Kind::End))
+        } else {
+            while self.peek().kind == Kind::Const {
+                globals.push(self.simple_statement()?);
+                self.expect(Kind::Newline, "expected a newline after module constant")?;
+            }
+            self.expect(
+                Kind::Func,
+                "expected 'func main() -> void:' or use --script",
+            )?;
+            if self.name()? != "main" {
+                return Err(Diagnostic::new(
+                    position,
+                    "this release of cdt supports only the main function",
+                ));
+            }
+            self.expect(Kind::LeftParen, "expected '(' after main")?;
+            self.expect(
+                Kind::RightParen,
+                "main does not accept parameters in this release of cdt",
+            )?;
+            self.expect(Kind::Arrow, "expected '->' before the return type")?;
+            let result = self.type_name()?;
+            if result != Type::Void && result != Type::Int {
+                return Err(Diagnostic::new(position, "main must return void or int"));
+            }
+            (result, self.block()?)
+        };
+        self.expect(Kind::End, "unexpected content after the entry point")?;
+        Ok(Program {
+            result,
+            position,
+            script,
+            globals,
+            macros: Vec::new(),
+            body,
+        })
+    }
     fn peek(&mut self) -> &Token {
         self.tokens.peek().expect("token stream has an end marker")
     }
@@ -90,7 +122,7 @@ impl Parser {
             "void" => Ok(Type::Void),
             name => Err(Diagnostic::new(
                 position,
-                format!("type '{name}' is not supported in cdt 0.1"),
+                format!("type '{name}' is not supported in this release of cdt"),
             )),
         }
     }
@@ -99,47 +131,60 @@ impl Parser {
         self.expect(Kind::Colon, "expected ':' before block")?;
         self.expect(Kind::Newline, "expected a newline before block")?;
         self.expect(Kind::Indent, "expected a tab-indented block")?;
-        let body = self.statements(&Kind::Dedent)?;
+        let body = self.statements(&Kind::Dedent);
         self.expect(Kind::Dedent, "expected end of block")?;
         Ok(body)
     }
 
-    fn statements(&mut self, end: &Kind) -> Result<Vec<Statement>, Diagnostic> {
+    fn statements(&mut self, end: &Kind) -> Vec<Statement> {
         let mut statements = Vec::new();
-        while &self.peek().kind != end {
-            let position = self.peek().position;
-            let kind = if self.take_if(&Kind::If) {
-                let mut arms = vec![(self.expression(0)?, self.block()?)];
-                while self.take_if(&Kind::Elif) {
-                    arms.push((self.expression(0)?, self.block()?));
+        while &self.peek().kind != end && self.peek().kind != Kind::End {
+            if let Err(error) = self.statement_line(&mut statements) {
+                self.errors.push(error);
+                while !matches!(self.peek().kind, Kind::Newline | Kind::Dedent | Kind::End) {
+                    self.tokens.next();
                 }
-                let alternative = if self.take_if(&Kind::Else) {
-                    self.block()?
-                } else {
-                    Vec::new()
-                };
-                StatementKind::If { arms, alternative }
-            } else if self.take_if(&Kind::While) {
-                StatementKind::While {
-                    condition: self.expression(0)?,
-                    body: self.block()?,
+                if &self.peek().kind != end && self.peek().kind != Kind::End {
+                    self.tokens.next();
                 }
-            } else {
-                loop {
-                    statements.push(self.simple_statement()?);
-                    if !self.take_if(&Kind::Semicolon) || self.peek().kind == Kind::Newline {
-                        break;
-                    }
-                }
-                self.expect(
-                    Kind::Newline,
-                    "expected a newline or another statement after ';'",
-                )?;
-                continue;
-            };
-            statements.push(Statement { position, kind });
+            }
         }
-        Ok(statements)
+        statements
+    }
+
+    fn statement_line(&mut self, statements: &mut Vec<Statement>) -> Result<(), Diagnostic> {
+        let position = self.peek().position;
+        let kind = if self.take_if(&Kind::If) {
+            let mut arms = vec![(self.expression(0)?, self.block()?)];
+            while self.take_if(&Kind::Elif) {
+                arms.push((self.expression(0)?, self.block()?));
+            }
+            let alternative = if self.take_if(&Kind::Else) {
+                self.block()?
+            } else {
+                Vec::new()
+            };
+            StatementKind::If { arms, alternative }
+        } else if self.take_if(&Kind::While) {
+            StatementKind::While {
+                condition: self.expression(0)?,
+                body: self.block()?,
+            }
+        } else {
+            loop {
+                statements.push(self.simple_statement()?);
+                if !self.take_if(&Kind::Semicolon) || self.peek().kind == Kind::Newline {
+                    break;
+                }
+            }
+            self.expect(
+                Kind::Newline,
+                "expected a newline or another statement after ';'",
+            )?;
+            return Ok(());
+        };
+        statements.push(Statement { position, kind });
+        Ok(())
     }
 
     fn simple_statement(&mut self) -> Result<Statement, Diagnostic> {
@@ -168,7 +213,7 @@ impl Parser {
         } else if self.peek().kind == Kind::Func {
             return Err(Diagnostic::new(
                 position,
-                "a function declaration is not supported here in cdt 0.1",
+                "a function declaration is not supported here in this release of cdt",
             ));
         } else {
             let name = self.name()?;
@@ -200,7 +245,7 @@ impl Parser {
     fn expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
         let token = self
             .tokens
-            .next_if(|t| !matches!(t.kind, Kind::End))
+            .next_if(|t| !matches!(t.kind, Kind::End | Kind::Newline | Kind::Dedent))
             .ok_or_else(|| Diagnostic::new(self.peek().position, "expected an expression"))?;
         let position = token.position;
         let mut left = match token.kind {
@@ -217,10 +262,16 @@ impl Parser {
                 position,
                 kind: ExpressionKind::Text(value),
             },
-            Kind::Identifier(name) => Expression {
-                position,
-                kind: ExpressionKind::Name(name),
-            },
+            Kind::Identifier(name) => {
+                let kind = if self.take_if(&Kind::LeftParen) {
+                    let argument = self.expression(0)?;
+                    self.expect(Kind::RightParen, "expected ')' after macro argument")?;
+                    ExpressionKind::Call(name, Box::new(argument))
+                } else {
+                    ExpressionKind::Name(name)
+                };
+                Expression { position, kind }
+            }
             Kind::True | Kind::False => Expression {
                 position,
                 kind: ExpressionKind::Boolean(token.kind == Kind::True),

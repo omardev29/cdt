@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, path::Path};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Position {
@@ -18,6 +18,19 @@ impl Diagnostic {
             position,
             message: message.into(),
         }
+    }
+
+    pub fn render(&self, path: &Path, source: &str) -> String {
+        let start = format!("{}:{self}", path.display());
+        let Some(line) = source.lines().nth(self.position.line - 1) else {
+            return start;
+        };
+        let prefix: String = line
+            .char_indices()
+            .take_while(|(offset, _)| *offset < self.position.column - 1)
+            .map(|(_, ch)| if ch == '\t' { '\t' } else { ' ' })
+            .collect();
+        format!("{start}\n  | {line}\n  | {prefix}^")
     }
 }
 
