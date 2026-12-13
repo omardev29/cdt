@@ -10,8 +10,7 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n\n\
     --check              Check source and generated Rust without linking\n\
     -std=2027            Select the C∆ 2027 draft\n\
     --target TRIPLE      Select this compiler's native Linux target\n\
-    --locked             Require a matching package lockfile
-\
+    --locked             Require a matching package lockfile\n\
     --cfg NAME=BOOL      Set a Boolean directive flag\n\
     --deny-unsafe        Forbid unsafe code in the emitted project\n\
     --help               Show usage\n\

@@ -13,7 +13,7 @@ mod functions;
 mod modules;
 mod range;
 
-pub const PRELUDE_CALLS: [&str; 5] = ["print", "println", "convert", "range", "len"];
+pub const PRELUDE_CALLS: [&str; 6] = ["print", "println", "convert", "range", "len", "String"];
 
 pub fn parse_recovering(
     tokens: Vec<Token>,
@@ -108,6 +108,9 @@ impl Parser {
     }
 
     fn type_name(&mut self) -> Result<Type, Diagnostic> {
+        if self.take_if(&Kind::LeftBracket) {
+            return self.fixed_type();
+        }
         let position = self.peek().position;
         let name = self.name()?;
         if matches!(name.as_str(), "Slice" | "Option" | "Result") {
@@ -146,8 +149,10 @@ impl Parser {
         match name.as_str() {
             "bool" => Ok(Type::Bool),
             "str" => Ok(Type::Str),
+            "String" => Ok(Type::String),
             "Range" => Ok(Type::Range),
             "ConversionError" => Ok(Type::ConversionError),
+            "BoundsError" => Ok(Type::BoundsError),
             "void" => Ok(Type::Void),
             name => Number::from_name(name).map(Type::Number).ok_or_else(|| {
                 Diagnostic::new(
@@ -366,9 +371,32 @@ impl Parser {
                         kind: ExpressionKind::Binary(left, operator, right),
                     },
                 }
+            } else if matches!(self.peek().kind, Kind::Dot | Kind::LeftBracket) {
+                let value = self.postfix(
+                    Expression {
+                        position,
+                        kind: ExpressionKind::Name(name),
+                    },
+                    0,
+                )?;
+                if self.take_if(&Kind::Assign) {
+                    let ExpressionKind::RangeIndex(owner, index) = value.kind else {
+                        return Err(Diagnostic::new(
+                            value.position,
+                            "expected an indexed assignment destination",
+                        ));
+                    };
+                    StatementKind::AssignIndex {
+                        owner: *owner,
+                        index: *index,
+                        value: self.expression(0)?,
+                    }
+                } else {
+                    StatementKind::Discard(value)
+                }
             } else if (matches!(
                 name.as_str(),
-                "convert" | "range" | "len" | "Some" | "None" | "Ok" | "Err"
+                "convert" | "range" | "len" | "Some" | "None" | "Ok" | "Err" | "String"
             ) || self.function_names.contains(&name)
                 || self.imported_names.contains(&name)
                 || name.contains('.')
@@ -427,6 +455,7 @@ impl Parser {
             .ok_or_else(|| Diagnostic::new(self.peek().position, "expected an expression"))?;
         let position = token.position;
         let mut left = match token.kind {
+            Kind::LeftBracket => self.fixed_literal(position)?,
             Kind::LeftParen => {
                 let value = self.expression(0)?;
                 self.expect(Kind::RightParen, "expected ')' after expression")?;

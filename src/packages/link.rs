@@ -285,10 +285,7 @@ fn rewrite(index: usize, module: &mut Module, imports: Names) -> Result<(), Diag
         tree::rewrite_block(&mut function.body, &symbols, locals)?;
         function.name = canonical(index, &function.name);
     }
-    let symbols = with_using(Position {
-        line: usize::MAX,
-        column: 1,
-    })?;
+    let symbols = with_using(module.program.position)?;
     tree::rewrite_block(&mut module.program.body, &symbols, HashSet::new())?;
     Ok(())
 }

@@ -207,3 +207,13 @@ fn supports_loop_control_from_a_try_block() {
         )
     });
 }
+
+#[test]
+fn matches_numeric_literals_and_bare_none() {
+    sample("literal_patterns", |n| {
+        let source = format!(
+            "var empty: Option[int] = None\nmatch empty:\n\tcase Some(_):\n\t\tprintln(0)\n\tcase None:\n\t\tmatch -{n}:\n\t\t\tcase -{n}:\n\t\t\t\tmatch {n}.5:\n\t\t\t\t\tcase {n}.5:\n\t\t\t\t\t\tprintln({n})\n\t\t\t\t\tcase _:\n\t\t\t\t\t\tprintln(0)\n\t\t\tcase _:\n\t\t\t\tprintln(0)\n"
+        );
+        (source, n.to_string())
+    });
+}

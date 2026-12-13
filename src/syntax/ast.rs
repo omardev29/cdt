@@ -44,6 +44,11 @@ pub enum StatementKind {
         name: String,
         value: Expression,
     },
+    AssignIndex {
+        owner: Expression,
+        index: Expression,
+        value: Expression,
+    },
     Output {
         value: Expression,
         newline: bool,
@@ -101,6 +106,10 @@ pub enum ExpressionKind {
         checked: bool,
     },
     Propagate(Box<Expression>),
+    TextView(Box<Expression>),
+    Fixed(Vec<Expression>),
+    Split(Box<Expression>, Box<Expression>),
+    TextAppend(Box<Expression>, Box<Expression>),
     Range(Vec<Expression>),
     RangeMember(Box<Expression>, RangeMember),
     RangeIndex(Box<Expression>, Box<Expression>),
@@ -155,7 +164,9 @@ pub enum Pattern {
     Wildcard,
     Binding(PatternBinding),
     Boolean(bool),
-    Tag(crate::ir::Tag, Option<PatternBinding>),
+    Literal(Expression),
+    Pair([PatternBinding; 2]),
+    Tag(crate::ir::Tag, Option<PatternPayload>),
 }
 
 #[derive(Debug, Clone)]
@@ -182,4 +193,10 @@ pub enum ImportAlias {
     Default,
     Name(String),
     Star,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatternPayload {
+    Binding(PatternBinding),
+    Pair([PatternBinding; 2]),
 }

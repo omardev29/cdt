@@ -11,6 +11,23 @@ impl Parser {
         let name = self.name()?;
         let receiver = Box::new(receiver);
         let kind = match name.as_str() {
+            "split_at" => {
+                self.expect(Kind::LeftParen, "expected '(' after split_at")?;
+                let cut = Box::new(self.expression(0)?);
+                self.expect(Kind::RightParen, "expected ')' after the split position")?;
+                ExpressionKind::Split(receiver, cut)
+            }
+            "view" => {
+                self.expect(Kind::LeftParen, "expected '(' after view")?;
+                self.expect(Kind::RightParen, "view() takes no arguments")?;
+                ExpressionKind::TextView(receiver)
+            }
+            "append" => {
+                self.expect(Kind::LeftParen, "expected '(' after append")?;
+                let text = Box::new(self.expression(0)?);
+                self.expect(Kind::RightParen, "expected ')' after append argument")?;
+                ExpressionKind::TextAppend(receiver, text)
+            }
             "start" => ExpressionKind::RangeMember(receiver, RangeMember::Start),
             "stop" => ExpressionKind::RangeMember(receiver, RangeMember::Stop),
             "step" => ExpressionKind::RangeMember(receiver, RangeMember::Step),
@@ -27,8 +44,10 @@ impl Parser {
             }
             _ => {
                 return Err(
-                    Diagnostic::new(position, format!("unknown member '{name}'"))
-                        .suggest(&name, ["start", "stop", "step", "count", "index"]),
+                    Diagnostic::new(position, format!("unknown member '{name}'")).suggest(
+                        &name,
+                        ["start", "stop", "step", "count", "index", "view", "append"],
+                    ),
                 );
             }
         };
@@ -69,5 +88,61 @@ impl Parser {
         } else {
             self.expression(0).map(Box::new).map(Some)
         }
+    }
+}
+
+impl Parser {
+    pub(super) fn fixed_type(&mut self) -> Result<crate::ir::Type, Diagnostic> {
+        use crate::ir::{Atom, Type};
+        let position = self.peek().position;
+        let item = self
+            .type_name()?
+            .atom()
+            .filter(|item| *item != Atom::Void)
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    position,
+                    "fixed arrays currently require a scalar element type",
+                )
+            })?;
+        self.expect(
+            Kind::Semicolon,
+            "expected ';' before the fixed array length",
+        )?;
+        let position = self.peek().position;
+        let Some(token) = self
+            .tokens
+            .next_if(|tok| matches!(tok.kind, Kind::Integer(_)))
+        else {
+            return Err(Diagnostic::new(
+                position,
+                "expected a fixed array length literal",
+            ));
+        };
+        let Kind::Integer(size) = token.kind else {
+            unreachable!()
+        };
+        let size = usize::try_from(size)
+            .map_err(|_| Diagnostic::new(position, "fixed array length is out of range"))?;
+        self.expect(Kind::RightBracket, "expected ']' after the array length")?;
+        Ok(Type::Fixed(item, size))
+    }
+
+    pub(super) fn fixed_literal(&mut self, position: Position) -> Result<Expression, Diagnostic> {
+        let mut elements = Vec::new();
+        while !self.take_if(&Kind::RightBracket) {
+            elements.push(self.expression(0)?);
+            if !self.take_if(&Kind::Comma) {
+                self.expect(
+                    Kind::RightBracket,
+                    "expected ',' or ']' after array element",
+                )?;
+                break;
+            }
+        }
+        Ok(Expression {
+            position,
+            kind: ExpressionKind::Fixed(elements),
+        })
     }
 }

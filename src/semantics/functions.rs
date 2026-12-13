@@ -85,6 +85,7 @@ impl Checker<'_> {
                         position: parameter.position,
                         constant: None,
                         global: false,
+                        parameter: true,
                     },
                     parameter.position,
                 )?;
@@ -108,6 +109,12 @@ impl Checker<'_> {
                 errors: Vec::new(),
                 position: function.position,
                 parameters,
+                modes: vec![ir::UseMode::Read; function.parameters.len()],
+                return_origin: None,
+                variadic: function
+                    .parameters
+                    .last()
+                    .is_some_and(|param| param.variadic),
                 body,
             });
         }
@@ -126,6 +133,26 @@ impl Checker<'_> {
             return Err(Diagnostic::new(
                 position,
                 format!("binding '{name}' is not callable"),
+            ));
+        }
+        if name == "String" {
+            let [argument] = arguments else {
+                return Err(Diagnostic::new(
+                    position,
+                    "String() takes one text argument",
+                ));
+            };
+            if argument.name.is_some() {
+                return Err(Diagnostic::new(
+                    position,
+                    "String() takes a positional argument",
+                ));
+            }
+            let value = self.expect(&argument.value, Type::Str, guaranteed)?;
+            return Ok(Expression::new(
+                position,
+                Type::String,
+                ExpressionKind::OwnText(Box::new(value)),
             ));
         }
         if let Some(tag) = ir::Tag::from_name(name) {

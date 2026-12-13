@@ -1,7 +1,7 @@
 use crate::{
     diagnostics::Diagnostic,
     ir::Tag,
-    syntax::ast::{Catch, MatchArm, Pattern, PatternBinding},
+    syntax::ast::{Catch, MatchArm, Pattern, PatternBinding, PatternPayload},
 };
 
 use super::{Kind, Parser, StatementKind};
@@ -71,6 +71,36 @@ impl Parser {
         if self.take_if(&Kind::False) {
             return Ok(Pattern::Boolean(false));
         }
+        if self.take_if(&Kind::LeftParen) {
+            return self.pair_pattern().map(Pattern::Pair);
+        }
+        if matches!(
+            self.peek().kind,
+            Kind::Integer(_)
+                | Kind::Float(_)
+                | Kind::Text(_)
+                | Kind::Operator(crate::ir::Operator::Add | crate::ir::Operator::Subtract)
+        ) {
+            let literal = self.expression(15)?;
+            let valid = match &literal.kind {
+                crate::syntax::ast::ExpressionKind::Integer(_)
+                | crate::syntax::ast::ExpressionKind::Float(_)
+                | crate::syntax::ast::ExpressionKind::Text(_) => true,
+                crate::syntax::ast::ExpressionKind::Unary(_, value) => matches!(
+                    value.kind,
+                    crate::syntax::ast::ExpressionKind::Integer(_)
+                        | crate::syntax::ast::ExpressionKind::Float(_)
+                ),
+                _ => false,
+            };
+            if !valid {
+                return Err(Diagnostic::new(
+                    literal.position,
+                    "expected a literal pattern",
+                ));
+            }
+            return Ok(Pattern::Literal(literal));
+        }
         let position = self.peek().position;
         let name = self.name()?;
         if name == "_" {
@@ -78,20 +108,16 @@ impl Parser {
         }
         if let Some(tag) = Tag::from_name(&name) {
             let payload = if self.take_if(&Kind::LeftParen) && !self.take_if(&Kind::RightParen) {
-                let position = self.peek().position;
-                let name = self.name()?;
-                let binding = if name == "_" {
+                let payload = if self.take_if(&Kind::LeftParen) {
+                    Some(PatternPayload::Pair(self.pair_pattern()?))
+                } else if matches!(&self.peek().kind, Kind::Identifier(name) if name == "_") {
+                    self.tokens.next();
                     None
                 } else {
-                    self.expect(Kind::Colon, "expected type annotation for pattern binding")?;
-                    Some(PatternBinding {
-                        name,
-                        ty: self.type_name()?,
-                        position,
-                    })
+                    Some(PatternPayload::Binding(self.pattern_binding()?))
                 };
                 self.expect(Kind::RightParen, "expected ')' after pattern payload")?;
-                binding
+                payload
             } else {
                 None
             };
@@ -119,5 +145,24 @@ impl Parser {
             position,
             "pattern bindings require a type annotation",
         ))
+    }
+
+    fn pattern_binding(&mut self) -> Result<PatternBinding, Diagnostic> {
+        let position = self.peek().position;
+        let name = self.name()?;
+        self.expect(Kind::Colon, "expected type annotation for pattern binding")?;
+        Ok(PatternBinding {
+            name,
+            ty: self.type_name()?,
+            position,
+        })
+    }
+
+    fn pair_pattern(&mut self) -> Result<[PatternBinding; 2], Diagnostic> {
+        let first = self.pattern_binding()?;
+        self.expect(Kind::Comma, "expected ',' between tuple bindings")?;
+        let second = self.pattern_binding()?;
+        self.expect(Kind::RightParen, "expected ')' after tuple pattern")?;
+        Ok([first, second])
     }
 }

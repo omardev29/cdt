@@ -1,0 +1,163 @@
+use std::collections::HashMap;
+
+use crate::ir::{Expression, ExpressionKind as E, Statement, StatementKind as S, UseMode};
+
+pub(super) type Modes = HashMap<String, Vec<UseMode>>;
+
+pub(super) fn arguments<'a>(
+    symbol: &str,
+    evaluated: &'a [(String, Expression)],
+    fixed: &[Expression],
+    modes: &Modes,
+) -> impl Iterator<Item = (UseMode, &'a Expression)> {
+    let params = &modes[symbol];
+    evaluated.iter().map(move |(name, argument)| {
+        let parameter = fixed
+            .iter()
+            .position(|saved| matches!(&saved.kind, E::Load(temporary) if temporary == name));
+        let mode = parameter.map_or(UseMode::Read, |index| params[index]);
+        (mode, argument)
+    })
+}
+
+pub(super) fn direct<'a>(
+    value: &'a Expression,
+    mode: UseMode,
+    modes: &Modes,
+    mut walk: impl FnMut(&'a Expression, UseMode),
+) {
+    use UseMode::*;
+    match &value.kind {
+        E::Call {
+            symbol,
+            evaluated,
+            fixed,
+            ..
+        } => {
+            for (mode, argument) in arguments(symbol, evaluated, fixed, modes) {
+                walk(argument, mode);
+            }
+        }
+        E::TextAppend(owner, suffix) => {
+            walk(owner, Modify);
+            walk(suffix, Read);
+        }
+        E::Split(owner, cut, writable) => {
+            walk(cut, Read);
+            walk(owner, if *writable { Modify } else { Read });
+        }
+        E::Scoped { argument, body, .. } => {
+            walk(argument, Consume);
+            walk(body, mode);
+        }
+        E::Select { condition, yes, no } => {
+            walk(condition, Read);
+            walk(yes, mode);
+            walk(no, mode);
+        }
+        E::Unary(_, value)
+        | E::Convert { value, .. }
+        | E::Propagate(value)
+        | E::OwnText(value)
+        | E::ShareText(value)
+        | E::TextView(value)
+        | E::ArrayView(value)
+        | E::RangeMember(value, _)
+        | E::Construct(_, Some(value)) => walk(value, Read),
+        E::Binary(left, _, right) | E::RangeIndex(left, right) | E::RangeSearch(left, _, right) => {
+            walk(left, Read);
+            walk(right, Read);
+        }
+        E::Range(expressions) | E::Fixed(expressions) => {
+            for expression in expressions {
+                walk(expression, Read);
+            }
+        }
+        E::RangeSlice(value, limits) => {
+            walk(value, Read);
+            for limit in limits.iter().flatten() {
+                walk(limit, Read);
+            }
+        }
+        E::Load(_) | E::Global(_) | E::Literal(_) | E::Construct(_, None) => {}
+    }
+}
+
+pub(super) fn expression(
+    value: &Expression,
+    mode: UseMode,
+    modes: &Modes,
+    visit: &mut impl FnMut(&Expression, UseMode),
+) {
+    visit(value, mode);
+    direct(value, mode, modes, |child, mode| {
+        expression(child, mode, modes, visit)
+    });
+}
+
+pub(super) fn block(
+    statements: &[Statement],
+    modes: &Modes,
+    visit: &mut impl FnMut(&Expression, UseMode),
+) {
+    use UseMode::*;
+    for statement in statements {
+        match &statement.kind {
+            S::Return(Some(value))
+            | S::Bind { value, .. }
+            | S::Assign { value, .. }
+            | S::Throw(value) => {
+                expression(value, Consume, modes, visit);
+            }
+            S::Output { value, .. } | S::Discard(value) => expression(value, Read, modes, visit),
+            S::AssignIndex {
+                owner,
+                index,
+                value,
+            } => {
+                expression(index, Read, modes, visit);
+                expression(value, Read, modes, visit);
+                expression(owner, Modify, modes, visit);
+            }
+            S::If { arms, alternative } => {
+                for (condition, inner) in arms {
+                    expression(condition, Read, modes, visit);
+                    block(inner, modes, visit);
+                }
+                block(alternative, modes, visit);
+            }
+            S::For {
+                iterable,
+                end,
+                body,
+                ..
+            } => {
+                expression(iterable, Read, modes, visit);
+                if let Some(end) = end {
+                    expression(end, Read, modes, visit);
+                }
+                block(body, modes, visit);
+            }
+            S::While { condition, body } => {
+                expression(condition, Read, modes, visit);
+                block(body, modes, visit);
+            }
+            S::Try(body, catches) => {
+                block(body, modes, visit);
+                for catch in catches {
+                    block(&catch.body, modes, visit);
+                }
+            }
+            S::Match(value, arms) => {
+                expression(value, Read, modes, visit);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        expression(guard, Read, modes, visit);
+                    }
+                    block(&arm.body, modes, visit);
+                }
+            }
+            S::Return(None) | S::Break | S::Continue => {}
+        }
+    }
+}

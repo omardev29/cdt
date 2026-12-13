@@ -33,6 +33,15 @@ impl Checker<'_> {
                 Expression::literal(position, Type::Str, Literal::Text(value.clone()))
             }
             Syntax::Name(name) => {
+                if name == "None" && self.lookup(name).is_none() {
+                    return self.construct(
+                        crate::ir::Tag::None,
+                        &[],
+                        position,
+                        guaranteed,
+                        context,
+                    );
+                }
                 let binding = self.binding(name, position)?;
                 let kind = if let Some(constant) = binding.constant {
                     Kind::Literal(constant)
@@ -51,6 +60,96 @@ impl Checker<'_> {
             }
             Syntax::Call(name, argument) => {
                 self.call_function(name, argument, position, guaranteed, context)?
+            }
+            Syntax::TextView(owner) => {
+                let value = self.expression(owner, None, guaranteed)?;
+                if !matches!(value.kind, Kind::Load(_)) {
+                    return Err(Diagnostic::new(
+                        owner.position,
+                        "a text view requires a named owner",
+                    ));
+                }
+                match value.ty {
+                    Type::String => {
+                        Expression::new(position, Type::Str, Kind::TextView(Box::new(value)))
+                    }
+                    Type::Fixed(item, _) | Type::WritableSlice(item) | Type::Slice(item) => {
+                        Expression::new(
+                            position,
+                            Type::Slice(item),
+                            Kind::ArrayView(Box::new(value)),
+                        )
+                    }
+                    ty => {
+                        return Err(Diagnostic::new(
+                            position,
+                            format!("{ty} does not provide a view"),
+                        ));
+                    }
+                }
+            }
+            Syntax::Fixed(values) => {
+                let Some(Type::Fixed(item, size)) = context else {
+                    return Err(Diagnostic::new(
+                        position,
+                        "an array literal needs an explicit fixed array type in this release",
+                    ));
+                };
+                if size != values.len() {
+                    return Err(Diagnostic::new(
+                        position,
+                        format!("expected {size} array elements, found {}", values.len()),
+                    ));
+                }
+                let values = values
+                    .iter()
+                    .map(|value| self.expect(value, item.ty(), guaranteed))
+                    .collect::<Result<_, _>>()?;
+                Expression::new(position, Type::Fixed(item, size), Kind::Fixed(values))
+            }
+            Syntax::Split(owner, cut) => {
+                let Syntax::Name(name) = &owner.kind else {
+                    return Err(Diagnostic::new(
+                        owner.position,
+                        "split_at() requires a named array or slice",
+                    ));
+                };
+                let binding = self.binding(name, owner.position)?;
+                let owner = self.expression(owner, None, guaranteed)?;
+                let (item, writable) = match owner.ty {
+                    Type::Fixed(item, _) => (item, binding.mutable),
+                    Type::Slice(item) => (item, false),
+                    Type::WritableSlice(item) => (item, true),
+                    ty => return Err(Diagnostic::new(position, format!("cannot split {ty}"))),
+                };
+                let cut = self.expect(cut, Type::INT, guaranteed)?;
+                Expression::new(
+                    position,
+                    Type::SplitResult(item, writable),
+                    Kind::Split(Box::new(owner), Box::new(cut), writable),
+                )
+            }
+            Syntax::TextAppend(owner, suffix) => {
+                let Syntax::Name(name) = &owner.kind else {
+                    return Err(Diagnostic::new(
+                        owner.position,
+                        "append() needs a named String",
+                    ));
+                };
+                let binding = self.binding(name, owner.position)?;
+                if !binding.mutable && !binding.parameter {
+                    return Err(Diagnostic::new(
+                        owner.position,
+                        "append() needs an owner that can be modified",
+                    ));
+                }
+                let owner = self.expect(owner, Type::String, guaranteed)?;
+                let suffix = self.expect(suffix, Type::Str, guaranteed)?;
+                Expression::new(
+                    position,
+                    Type::Void,
+                    Kind::TextAppend(Box::new(owner), Box::new(suffix)),
+                )
             }
             Syntax::Range(arguments) => {
                 self.require_prelude("range", position)?;
@@ -74,7 +173,12 @@ impl Checker<'_> {
                     self.require_prelude("len", position)?;
                 }
                 let value = self.expression(value, None, guaranteed)?;
-                if !(matches!(member, RangeMember::Length) && matches!(value.ty, Type::Slice(_))) {
+                if !(matches!(member, RangeMember::Length)
+                    && matches!(
+                        value.ty,
+                        Type::Slice(_) | Type::WritableSlice(_) | Type::Fixed(..)
+                    ))
+                {
                     require_type(value.position, value.ty, Type::Range)?;
                 }
                 Expression::new(
@@ -85,7 +189,10 @@ impl Checker<'_> {
             }
             Syntax::RangeIndex(value, index) => {
                 let value = self.expression(value, None, guaranteed)?;
-                let item = if let Type::Slice(item) = value.ty {
+                let item = if let Type::Slice(item)
+                | Type::WritableSlice(item)
+                | Type::Fixed(item, _) = value.ty
+                {
                     item.ty()
                 } else {
                     require_type(value.position, value.ty, Type::Range)?;
@@ -189,6 +296,7 @@ impl Checker<'_> {
                 let target = match value.ty {
                     Type::Conversion(number) => Type::Number(number),
                     Type::Result(ok, _) => ok.ty(),
+                    Type::SplitResult(item, writable) => Type::SplitPair(item, writable),
                     _ => return Err(Diagnostic::new(position, "'?' expects a Result value")),
                 };
                 Expression::new(position, target, Kind::Propagate(Box::new(value)))
@@ -211,6 +319,7 @@ impl Checker<'_> {
     fn hint(&self, source: &Source) -> Option<Type> {
         match &source.kind {
             Syntax::Name(name) => self.lookup(name).map(|binding| binding.declared),
+            Syntax::TextAppend(..) => Some(Type::Void),
             Syntax::Range(_) | Syntax::RangeSlice(..) => Some(Type::Range),
             Syntax::RangeMember(..) | Syntax::RangeIndex(..) | Syntax::RangeSearch(..) => {
                 Some(Type::INT)

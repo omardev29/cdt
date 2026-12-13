@@ -28,7 +28,7 @@ impl Parser {
                 program.imports.push(self.import()?);
                 continue;
             }
-            if self.take_if(&Kind::Using) {
+            if (exported || !script) && self.take_if(&Kind::Using) {
                 let path = self.symbol_path()?;
                 self.imported_names
                     .insert(path.parts.last().unwrap().clone());

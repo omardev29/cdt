@@ -128,6 +128,15 @@ fn block(
                 visit(name, statement.position, &symbols, &locals, false)?;
                 expression(value, &symbols, &locals, visit)?;
             }
+            S::AssignIndex {
+                owner,
+                index,
+                value,
+            } => {
+                for expression_at in [owner, index, value] {
+                    expression(expression_at, &symbols, &locals, visit)?;
+                }
+            }
             S::Return(Some(value))
             | S::Throw(value)
             | S::Output { value, .. }
@@ -172,9 +181,16 @@ fn block(
                 expression(value, &symbols, &locals, visit)?;
                 for arm in arms {
                     let mut inner = locals.clone();
-                    if let Pattern::Binding(binding) | Pattern::Tag(_, Some(binding)) = &arm.pattern
-                    {
-                        inner.insert(binding.name.clone());
+                    match &arm.pattern {
+                        Pattern::Binding(binding)
+                        | Pattern::Tag(_, Some(ast::PatternPayload::Binding(binding))) => {
+                            inner.insert(binding.name.clone());
+                        }
+                        Pattern::Pair(bindings)
+                        | Pattern::Tag(_, Some(ast::PatternPayload::Pair(bindings))) => {
+                            inner.extend(bindings.iter().map(|binding| binding.name.clone()));
+                        }
+                        _ => {}
                     }
                     if let Some(guard) = &mut arm.guard {
                         expression(guard, &symbols, &inner, visit)?;
@@ -204,12 +220,17 @@ fn expression(
             }
         }
         E::Unary(_, value)
+        | E::TextView(value)
         | E::Convert { value, .. }
         | E::Propagate(value)
         | E::RangeMember(value, _) => {
             expression(value, symbols, locals, visit)?;
         }
-        E::Binary(left, _, right) | E::RangeIndex(left, right) | E::RangeSearch(left, _, right) => {
+        E::Binary(left, _, right)
+        | E::Split(left, right)
+        | E::RangeIndex(left, right)
+        | E::RangeSearch(left, _, right)
+        | E::TextAppend(left, right) => {
             expression(left, symbols, locals, visit)?;
             expression(right, symbols, locals, visit)?;
         }
@@ -218,7 +239,7 @@ fn expression(
                 expression(item, symbols, locals, visit)?;
             }
         }
-        E::Range(items) => {
+        E::Range(items) | E::Fixed(items) => {
             for item in items {
                 expression(item, symbols, locals, visit)?;
             }

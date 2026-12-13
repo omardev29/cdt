@@ -3,7 +3,7 @@ mod flow;
 mod functions;
 mod source_map;
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _, path::PathBuf};
 
 use crate::{
     diagnostics::Position,
@@ -17,21 +17,32 @@ pub struct Emission {
     pub source_map: SourceMap,
 }
 
-pub fn emit(program: &Program, verbose: bool) -> Emission {
+pub fn emit(
+    program: &Program,
+    verbose: bool,
+    files: impl IntoIterator<Item = (usize, PathBuf)>,
+) -> Emission {
     let mut emitter = Emitter {
         output: String::new(),
         fatal: false,
         handlers: Vec::new(),
         next_handler: 0,
         loops: Vec::new(),
+        function_modes: program
+            .functions
+            .iter()
+            .map(|function| (function.symbol.clone(), function.modes.clone()))
+            .collect(),
+        parameter_modes: std::collections::HashMap::new(),
         verbose,
         line_number: 1,
         source_map: SourceMap::default(),
     };
+    emitter.source_map.set_files(files);
     emitter.line(0, "#![forbid(unsafe_code)]");
     emitter.line(
         0,
-        "#![allow(unused_variables, unused_mut, unused_parens, unreachable_code)]",
+        "#![allow(unused_variables, unused_mut, unused_parens, unused_labels, unreachable_code)]",
     );
     emitter.line(0, "");
     emitter.functions(program);
@@ -56,6 +67,8 @@ struct Emitter {
     handlers: Vec<usize>,
     next_handler: usize,
     loops: Vec<usize>,
+    function_modes: std::collections::HashMap<String, Vec<crate::ir::UseMode>>,
+    parameter_modes: std::collections::HashMap<String, crate::ir::UseMode>,
     verbose: bool,
     line_number: usize,
     source_map: SourceMap,
@@ -66,11 +79,26 @@ fn rust_type(ty: Type) -> String {
         Type::Number(number) => number.rust().into(),
         Type::Bool => "bool".into(),
         Type::Str => "&str".into(),
+        Type::String => "String".into(),
         Type::Range => "cdelta_std::range::Range".into(),
         Type::Void => "()".into(),
-        Type::ConversionError => "&str".into(),
+        Type::ConversionError | Type::BoundsError => "&str".into(),
         Type::Error => "CdtError".into(),
         Type::Slice(item) => format!("&[{}]", rust_type(item.ty())),
+        Type::WritableSlice(item) => format!("&mut [{}]", rust_type(item.ty())),
+        Type::Fixed(item, size) => format!("[{}; {size}]", rust_type(item.ty())),
+        Type::SplitPair(item, writable) => {
+            let slice = rust_type(if writable {
+                Type::WritableSlice(item)
+            } else {
+                Type::Slice(item)
+            });
+            format!("({slice}, {slice})")
+        }
+        Type::SplitResult(item, writable) => format!(
+            "Result<{}, &str>",
+            rust_type(Type::SplitPair(item, writable))
+        ),
         Type::Option(item) => format!("Option<{}>", rust_type(item.ty())),
         Type::Result(ok, err) => format!("Result<{}, {}>", rust_type(ok.ty()), rust_type(err.ty())),
         Type::Conversion(number) => format!("Result<{}, &'static str>", number.rust()),
@@ -88,10 +116,8 @@ impl Emitter {
 
     fn origin(&mut self, depth: usize, position: Position) {
         if self.verbose {
-            self.line(
-                depth,
-                format_args!("// C∆ source {}:{}", position.line, position.column),
-            );
+            let location = self.source_map.annotation(position);
+            self.line(depth, format_args!("// C∆ source {location}"));
         }
         self.source_map.record(self.line_number, position);
     }
@@ -109,11 +135,28 @@ impl Emitter {
                 symbol,
                 mutable,
                 global,
+                shared,
                 value,
             } => {
                 let ty = rust_type(value.ty);
+                let already_shared = matches!(value.kind, crate::ir::ExpressionKind::ShareText(_));
                 let value = self.expression(value);
                 let qualifier = if *mutable { "mut " } else { "" };
+                if *shared {
+                    if self.verbose && !already_shared {
+                        self.line(depth, "// Read-only String ownership shared with Rc");
+                    }
+                    let value = if already_shared {
+                        value
+                    } else {
+                        format!("std::rc::Rc::new({value})")
+                    };
+                    self.line(
+                        depth,
+                        format_args!("let v_{symbol}: std::rc::Rc<String> = {value};"),
+                    );
+                    return;
+                }
                 if *global {
                     self.line(depth, format_args!("let _ = g_{symbol}.set({value});"));
                     return;
@@ -127,11 +170,27 @@ impl Emitter {
                 let value = self.expression(value);
                 self.line(depth, format_args!("v_{symbol} = {value};"));
             }
+            StatementKind::AssignIndex {
+                owner,
+                index,
+                value,
+            } => {
+                self.fatal = true;
+                let owner = self.expression(owner);
+                let index = self.expression(index);
+                let value = self.expression(value);
+                self.line(depth, format_args!(
+                    "{{ let cdt_index = usize::try_from({index}).unwrap_or(usize::MAX); if cdt_index >= ({owner}).len() {{ cdt_fatal(\"array or slice index is out of bounds\"); }} let cdt_value = {value}; ({owner})[cdt_index] = cdt_value; }}"
+                ));
+            }
             StatementKind::Output { value, newline } => {
+                let borrow = if value.ty == Type::String { "&" } else { "" };
                 let value = self.expression(value);
                 self.line(
                     depth,
-                    format_args!("let _ = cdelta_std::console::write_stdout({value}, {newline});"),
+                    format_args!(
+                        "let _ = cdelta_std::console::write_stdout({borrow}{value}, {newline});"
+                    ),
                 );
             }
             StatementKind::Discard(value) => {
@@ -173,7 +232,10 @@ impl Emitter {
                 end,
                 body,
             } => {
-                let slice = matches!(iterable.ty, Type::Slice(_));
+                let slice = matches!(
+                    iterable.ty,
+                    Type::Slice(_) | Type::WritableSlice(_) | Type::Fixed(..)
+                );
                 let iterable = self.expression(iterable);
                 let iterable = if let Some(end) = end {
                     let end = self.expression(end);

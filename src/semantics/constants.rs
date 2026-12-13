@@ -91,6 +91,13 @@ impl<'a> Evaluator<'a> {
             | Kind::RangeIndex(..)
             | Kind::RangeSlice(..)
             | Kind::RangeSearch(..)
+            | Kind::OwnText(..)
+            | Kind::ShareText(..)
+            | Kind::TextView(..)
+            | Kind::ArrayView(..)
+            | Kind::Split(..)
+            | Kind::Fixed(..)
+            | Kind::TextAppend(..)
             | Kind::Construct(..) => return None,
         };
         if let Integer(value) = result

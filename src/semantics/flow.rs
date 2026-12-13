@@ -129,6 +129,17 @@ impl Checker<'_> {
                     require_type(arm.position, value.ty, Type::Bool)?;
                     (ir::Pattern::Boolean(*literal), Some(u8::from(*literal)))
                 }
+                ast::Pattern::Literal(literal) => {
+                    let literal = self.expect(literal, value.ty, guaranteed)?;
+                    let constant = super::constants::evaluate(&literal).ok_or_else(|| {
+                        Diagnostic::new(literal.position, "expected a literal pattern")
+                    })?;
+                    (ir::Pattern::Literal(constant, value.ty), None)
+                }
+                ast::Pattern::Pair(bindings) => (
+                    ir::Pattern::Pair(self.lower_pair(bindings, value.ty)?),
+                    None,
+                ),
                 ast::Pattern::Tag(tag, binding) => {
                     let payload = tag_payload(value.ty, *tag).ok_or_else(|| {
                         Diagnostic::new(
@@ -136,20 +147,27 @@ impl Checker<'_> {
                             format!("{} is not a variant of {}", tag.name(), value.ty),
                         )
                     })?;
-                    let symbol = binding
+                    let payload = binding
                         .as_ref()
                         .map(|binding| {
                             let ty = payload.ok_or_else(|| {
-                                Diagnostic::new(binding.position, "this variant has no payload")
+                                Diagnostic::new(arm.position, "this variant has no payload")
                             })?;
-                            self.lower_pattern_binding(binding, ty)
+                            match binding {
+                                ast::PatternPayload::Binding(binding) => self
+                                    .lower_pattern_binding(binding, ty)
+                                    .map(ir::PatternPayload::Binding),
+                                ast::PatternPayload::Pair(bindings) => {
+                                    self.lower_pair(bindings, ty).map(ir::PatternPayload::Pair)
+                                }
+                            }
                         })
                         .transpose()?;
                     let variant = match tag {
                         Tag::Some | Tag::Ok => 0,
                         Tag::None | Tag::Err => 1,
                     };
-                    (ir::Pattern::Tag(*tag, symbol), Some(variant))
+                    (ir::Pattern::Tag(*tag, payload), Some(variant))
                 }
             };
             if let Some(variant) = coverage
@@ -162,7 +180,18 @@ impl Checker<'_> {
                 .as_ref()
                 .map(|guard| self.expect(guard, Type::Bool, false))
                 .transpose()?;
-            if guard.is_none() {
+            if guard.is_some()
+                && matches!(
+                    value.ty,
+                    Type::SplitPair(_, true) | Type::SplitResult(_, true)
+                )
+            {
+                return Err(Diagnostic::new(
+                    arm.position,
+                    "guards on writable slice pairs are not supported",
+                ));
+            }
+            if guard.is_none() && !matches!(pattern, ir::Pattern::Literal(..)) {
                 if let Some(variant) = coverage {
                     covering.insert(variant);
                     all = covering.len() == 2;
@@ -191,8 +220,33 @@ impl Checker<'_> {
         binding: &ast::PatternBinding,
         ty: Type,
     ) -> Result<String, Diagnostic> {
-        require_type(binding.position, binding.ty, ty)?;
+        if !matches!((binding.ty, ty), (Type::Slice(a), Type::WritableSlice(b)) if a == b) {
+            require_type(binding.position, binding.ty, ty)?;
+        }
         self.pattern_binding(&binding.name, ty, binding.position)
+    }
+
+    fn lower_pair(
+        &mut self,
+        bindings: &[ast::PatternBinding; 2],
+        ty: Type,
+    ) -> Result<[String; 2], Diagnostic> {
+        let Type::SplitPair(item, writable) = ty else {
+            return Err(Diagnostic::new(
+                bindings[0].position,
+                "this tuple pattern needs a split_at pair",
+            ));
+        };
+        let slice = if writable {
+            Type::WritableSlice(item)
+        } else {
+            Type::Slice(item)
+        };
+        let [first, second] = bindings;
+        Ok([
+            self.lower_pattern_binding(first, slice)?,
+            self.lower_pattern_binding(second, slice)?,
+        ])
     }
 
     fn pattern_binding(
@@ -211,6 +265,7 @@ impl Checker<'_> {
                 position,
                 constant: None,
                 global: false,
+                parameter: false,
             },
             position,
         )?;
@@ -226,6 +281,8 @@ fn tag_payload(ty: Type, tag: Tag) -> Option<Option<Type>> {
         (Type::Option(_), Tag::None) => None,
         (Type::Conversion(number), Tag::Ok) => Some(Type::Number(number)),
         (Type::Conversion(_), Tag::Err) => Some(Type::ConversionError),
+        (Type::SplitResult(item, writable), Tag::Ok) => Some(Type::SplitPair(item, writable)),
+        (Type::SplitResult(..), Tag::Err) => Some(Type::BoundsError),
         _ => return None,
     })
 }

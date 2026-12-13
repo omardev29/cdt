@@ -16,8 +16,17 @@ impl SourceMap {
         self.positions.push((generated_line, source));
     }
 
-    pub fn set_files(&mut self, files: impl IntoIterator<Item = (usize, PathBuf)>) {
+    pub(super) fn set_files(&mut self, files: impl IntoIterator<Item = (usize, PathBuf)>) {
         self.files = files.into_iter().collect();
+    }
+
+    pub(super) fn annotation(&self, position: Position) -> String {
+        let (file, line) = self.original(position, Path::new(""));
+        if self.files.len() > 1 {
+            format!("{}:{line}:{}", file.display(), position.column)
+        } else {
+            format!("{line}:{}", position.column)
+        }
     }
 
     fn original<'a>(&'a self, position: Position, default: &'a Path) -> (&'a Path, usize) {

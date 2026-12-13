@@ -1,4 +1,4 @@
-use crate::ir::{Program, StatementKind};
+use crate::ir::{Program, StatementKind, Type, UseMode};
 
 use super::{Emitter, rust_type};
 
@@ -20,13 +20,46 @@ impl Emitter {
             let parameters = function
                 .parameters
                 .iter()
-                .map(|(name, ty)| {
-                    let ty = rust_type(*ty).replace("&str", "&'static str");
-                    format!("v_{name}: {ty}")
+                .zip(&function.modes)
+                .enumerate()
+                .map(|(index, ((name, ty), mode))| {
+                    let lifetime = if function.return_origin == Some(index) {
+                        "'a "
+                    } else {
+                        ""
+                    };
+                    if *ty == Type::String {
+                        self.parameter_modes.insert(name.clone(), *mode);
+                        match mode {
+                            UseMode::Read => format!("v_{name}: &{lifetime}String"),
+                            UseMode::Modify => format!("v_{name}: &{lifetime}mut String"),
+                            UseMode::Consume => format!("mut v_{name}: String"),
+                        }
+                    } else {
+                        let storage = rust_type(*ty);
+                        let ty = match *ty {
+                            Type::Str | Type::Slice(_) => {
+                                storage.replacen('&', &format!("&{lifetime}"), 1)
+                            }
+                            _ => storage.replace('&', "&'static "),
+                        };
+                        format!("v_{name}: {ty}")
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            let result = rust_type(function.result).replace("&str", "&'static str");
+            let result_lifetime = if function.return_origin.is_some() {
+                "'a"
+            } else {
+                "'static"
+            };
+            let result =
+                rust_type(function.result).replacen('&', &format!("&{result_lifetime} "), 1);
+            let generic = if function.return_origin.is_some() {
+                "<'a>"
+            } else {
+                ""
+            };
             self.origin(0, function.position);
             if self.verbose && !function.errors.is_empty() {
                 let names = function
@@ -37,20 +70,30 @@ impl Emitter {
                     .join(", ");
                 self.line(0, format_args!("// Inferred errors: {names}"));
             }
+            if self.verbose
+                && function
+                    .parameters
+                    .iter()
+                    .any(|(_, ty)| *ty == Type::String)
+            {
+                let modes = &function.modes;
+                self.line(0, format_args!("// Parameter modes: {modes:?}"));
+            }
             self.line(
                 0,
                 format_args!(
-                    "fn {}({parameters}) -> Result<{result}, CdtError> {{",
+                    "fn {}{generic}({parameters}) -> Result<{result}, CdtError> {{",
                     function.symbol
                 ),
             );
             self.block(&function.body, 1);
-            if function.result == crate::ir::Type::Void {
+            if function.result == Type::Void {
                 self.line(1, "Ok(())");
             } else {
                 self.line(1, "unreachable!(\"checked that this function exits\")");
             }
             self.line(0, "}");
+            self.parameter_modes.clear();
         }
     }
 }

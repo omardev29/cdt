@@ -186,6 +186,8 @@ Inference works over resolved call graphs and reaches a fixed point per recursiv
 
 A loan ends at its last use on each control path. Shared readers can coexist with one another, and a writer needs exclusivity. An exclusive original is suspended while a reborrow is active. Distinct fields, distinct constant indices in a fixed array, and the views from `split_at` can be recognized as disjoint. Two arbitrary dynamic indices do not establish disjointness. A returned reference needs a single identifiable argument or static storage origin. The initial implementation accepts local views and single-origin returns. Borrowed content in aggregated classes, collections, and `Variant` is phased separately. Owned values are destroyed in reverse order within their scope, including on normal typed error propagation.
 
+`String(text)` explicitly owns a copy of the input text. `owner.view()` borrows a read-only text or array view from a named owner. `owner.append(text)` mutates a writable `String` and needs an exclusive loan of its storage. On a fixed array or an existing slice, `split_at(cut)` returns a pair of views in a checked result. A pair pattern such as `case Ok((left: Slice[int], right: Slice[int])):` binds both halves. Their ability to write comes from the source loan.
+
 When a typed flow requires two concurrent owners of an eligible C∆ instance and a loan cannot cover the uses, cdt can select reference-counted storage. This is a semantic decision, independent of `-O`. It applies to read-only sharing without an external resource that requires unique destruction. A write requires proving exclusive access again. Foreign ownership transfers and non-shareable values retain the unique transfer or cause a diagnostic if the proposed use is inconsistent. A single-threaded backend can use `Rc`, destroying the object at the last owner. `-verbose-rust` identifies such promotions. Implicit cross-thread sharing is outside this initial model.
 
 Generics are statically checked and specialized. `T: Numeric` allows same-type `+`, `-`, `*`, `/`, and `%`. `Integral` includes those numeric requirements and adds bitwise and shift operations. `Equatable` permits equality. Combine built-in requirements with `+`. The body is checked against the declared requirements and each instantiation must satisfy them. When arguments and expected result do not determine the type arguments, supply them explicitly. A final `...name: T` accepts zero or more homogeneous values. It provides a borrowed slice for the duration of the call. A consumer that needs owned data must obtain it explicitly.
@@ -193,6 +195,7 @@ Generics are statically checked and specialized. `T: Numeric` allows same-type `
 ## 7. Iteration, matching, errors, and classes
 
 `a..b` includes `a` and excludes `b`. Both bounds are evaluated once. This ascending range is empty when its lower bound is greater than or equal to its upper bound. Its iteration binding has an explicit type, as in `for i: int in 0..10:`. Iterating a slice can borrow its elements.
+
 Prefer `a..b` in C∆ for an ascending loop with a unit step. Use `range()` when a step, descending iteration, or a reusable range value makes the intent clearer.
 
 The prelude function `range(stop)`, `range(start, stop)`, or `range(start, stop, step)` returns a reusable, immutable `Range` of `int` values. Like Python, it defaults to start `0` and step `1`. Its stop is exclusive in either direction. A positive step yields values strictly below stop, and a negative step yields values strictly above stop. A direction mismatch or equal start and stop gives an empty range. Arguments are positional `int` values, evaluated once in written order. A zero step is a fatal error when evaluated. An implementation may diagnose a provably unavoidable zero step during checking. The fixed-width `int` domain applies to inputs and yielded values, and crossing a boundary while advancing terminates iteration without wrapping.
@@ -271,6 +274,8 @@ standard = 2027
 [dependencies.cdelta.metrics]
 path = "vendor/metrics"
 ```
+
+A C∆ dependency may restrict selection with a `target` triple, a `profile` of `debug` or `release`, and `cfg` set to a Boolean configuration name or its negation with `!`. Supplied conditions must all hold. They use the configuration of the package declaring the dependency. Each package checks its sources with its own edition and directive configuration.
 
 A workspace uses one `cdt.lock`. It records package identity, origin, revision where applicable, effective edition, and resolved graph edges with target and profile conditions. Directive configurations that change the dependency graph need identifiable resolutions. A build selects the applicable subset and validates it against the manifests. The corresponding Rust build keeps its Cargo locks. Changing a revision, resolution condition, or effective edition can require updating the lock. `--locked` checks before artifact production. Content changes in a local dependency invalidate caches even when its locked identity is unchanged.
 

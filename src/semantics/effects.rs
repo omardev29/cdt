@@ -54,6 +54,15 @@ fn block(body: &[Statement], effects: &HashMap<String, Errors>) -> Errors {
             | S::Assign { value, .. }
             | S::Output { value, .. }
             | S::Discard(value) => visit(value, effects, &mut errors),
+            S::AssignIndex {
+                owner,
+                index,
+                value,
+            } => {
+                for expression in [owner, index, value] {
+                    visit(expression, effects, &mut errors);
+                }
+            }
             S::If { arms, alternative } => {
                 for (condition, body) in arms {
                     visit(condition, effects, &mut errors);
@@ -106,16 +115,23 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
             let ty = match value.ty {
                 Type::Conversion(_) => Type::ConversionError,
                 Type::Result(_, err) => err.ty(),
+                Type::SplitResult(..) => Type::BoundsError,
                 _ => unreachable!("checked Result propagation"),
             };
             errors.insert(ty);
             visit(value, effects, errors);
         }
         E::Unary(_, value)
+        | E::OwnText(value)
+        | E::ShareText(value)
+        | E::TextView(value)
+        | E::ArrayView(value)
         | E::Convert { value, .. }
         | E::RangeMember(value, _)
         | E::Construct(_, Some(value)) => visit(value, effects, errors),
         E::Binary(left, _, right)
+        | E::TextAppend(left, right)
+        | E::Split(left, right, _)
         | E::RangeIndex(left, right)
         | E::RangeSearch(left, _, right)
         | E::Scoped {
@@ -131,7 +147,7 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
                 visit(item, effects, errors);
             }
         }
-        E::Range(arguments) => {
+        E::Range(arguments) | E::Fixed(arguments) => {
             for item in arguments {
                 visit(item, effects, errors);
             }

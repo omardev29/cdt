@@ -120,12 +120,18 @@ pub enum Type {
     Number(Number),
     Bool,
     Str,
+    String,
     Range,
     Void,
     Conversion(Number),
     ConversionError,
     Error,
     Slice(Atom),
+    Fixed(Atom, usize),
+    WritableSlice(Atom),
+    SplitPair(Atom, bool),
+    SplitResult(Atom, bool),
+    BoundsError,
     Option(Atom),
     Result(Atom, Atom),
 }
@@ -147,12 +153,20 @@ impl fmt::Display for Type {
             Self::Number(number) => number.fmt(out),
             Self::Bool => out.write_str("bool"),
             Self::Str => out.write_str("str"),
+            Self::String => out.write_str("String"),
             Self::Range => out.write_str("Range"),
             Self::Void => out.write_str("void"),
             Self::Conversion(number) => write!(out, "Result[{number}, ConversionError]"),
             Self::ConversionError => out.write_str("ConversionError"),
             Self::Error => out.write_str("caught error"),
             Self::Slice(item) => write!(out, "Slice[{item}]"),
+            Self::Fixed(item, size) => write!(out, "[{item}; {size}]"),
+            Self::WritableSlice(item) => write!(out, "Slice[{item}]"),
+            Self::SplitPair(item, _) => write!(out, "(Slice[{item}], Slice[{item}])"),
+            Self::SplitResult(item, _) => {
+                write!(out, "Result[(Slice[{item}], Slice[{item}]), BoundsError]")
+            }
+            Self::BoundsError => out.write_str("BoundsError"),
             Self::Option(item) => write!(out, "Option[{item}]"),
             Self::Result(ok, err) => write!(out, "Result[{ok}, {err}]"),
         }
@@ -211,6 +225,7 @@ impl Operator {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Atom {
+    BoundsError,
     ConversionError,
     Number(Number),
     Bool,
@@ -224,6 +239,7 @@ impl Atom {
         match self {
             Self::Number(number) => Type::Number(number),
             Self::ConversionError => Type::ConversionError,
+            Self::BoundsError => Type::BoundsError,
             Self::Bool => Type::Bool,
             Self::Str => Type::Str,
             Self::Range => Type::Range,
@@ -243,6 +259,7 @@ impl Type {
         Some(match self {
             Self::Number(number) => Atom::Number(number),
             Self::ConversionError => Atom::ConversionError,
+            Self::BoundsError => Atom::BoundsError,
             Self::Bool => Atom::Bool,
             Self::Str => Atom::Str,
             Self::Range => Atom::Range,

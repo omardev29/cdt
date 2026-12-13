@@ -126,3 +126,69 @@ fn emits_a_lazy_range_with_one_evaluation_per_argument() {
         .collect::<String>();
     assert_eq!(run.stdout, expected.as_bytes());
 }
+
+#[test]
+fn emits_inferred_error_metadata_and_safe_ownership_modes() {
+    let n = Inputs::new("rust_ownership").next(2, 20);
+    let case = Case::new(&format!(
+        "func modify(text: String) -> void:\n\ttext.append(\"!\")\nfunc fail(n: int) -> void:\n\tthrow n\nauto content = String(\"{n}\")\nmodify(content)\ntry:\n\tfail({n})\ncatch x: int:\n\tprintln(content)\nconst first: String = String(\"{n}\")\nconst alias: String = first\nprintln(first); println(alias)\n"
+    ));
+    let result = case.cdt(&[
+        "--script",
+        "-R",
+        "-verbose-rust",
+        "-o",
+        "rust",
+        "program.cdt",
+    ]);
+    assert!(result.status.success(), "{}", stderr(&result));
+    let source = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
+    assert!(source.contains("&mut String") && source.contains("// Inferred errors: int"));
+    assert!(source.contains("// Read-only String ownership shared with Rc"));
+    assert_eq!(source.matches("std::rc::Rc::new(").count(), 1);
+    let output = cargo_project(&case.path("rust"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(output.stdout, format!("{n}!\n{n}\n{n}\n").as_bytes());
+}
+
+#[test]
+fn preserves_source_files_and_stable_rust_through_package_resolution() {
+    let n = Inputs::new("rust_modules").next(2, 20);
+    let case = Case::new(&format!(
+        "import values\nfunc main() -> void:\n\tprintln(values.twice({n}))\n"
+    ));
+    std::fs::write(
+        case.path("values.cdt"),
+        "export func twice(n: int) -> int:\n\treturn n * 2\n",
+    )
+    .unwrap();
+    for dir in ["one", "two"] {
+        let result = case.cdt(&["-R", "-verbose-rust", "-o", dir, "program.cdt"]);
+        assert!(result.status.success(), "{}", stderr(&result));
+    }
+    let first = std::fs::read_to_string(case.path("one/src/main.rs")).unwrap();
+    let second = std::fs::read_to_string(case.path("two/src/main.rs")).unwrap();
+    assert_eq!(first, second);
+    assert!(first.contains("values.cdt:2:2") && first.contains("program.cdt:3:2"));
+    let map = std::fs::read_to_string(case.path("one/source-map.tsv")).unwrap();
+    assert!(map.contains("cdelta_file") && map.contains("values.cdt"));
+    let result = cargo_project(&case.path("one"));
+    assert!(result.status.success(), "{}", stderr(&result));
+    assert_eq!(result.stdout, format!("{}\n", n * 2).as_bytes());
+}
+
+#[test]
+fn lowers_disjoint_writable_slices_to_checked_rust_reborrows() {
+    let n = Inputs::new("rust_slices").next(2, 20);
+    let case = Case::new(&format!(
+        "var values: [int; 2] = [0, 0]\nmatch values.split_at(1)?:\n\tcase (left: Slice[int], right: Slice[int]):\n\t\tleft[0] = {n}\n\t\tright[0] = {n}\nprintln(values[0])\n"
+    ));
+    let result = case.cdt(&["--script", "-R", "-o", "rust", "program.cdt"]);
+    assert!(result.status.success(), "{}", stderr(&result));
+    let source = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
+    assert!(source.contains(".split_at_mut_checked("));
+    assert!(!source.contains("unsafe {"));
+    let output = cargo_project(&case.path("rust"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(output.stdout, format!("{n}\n").as_bytes());
+}

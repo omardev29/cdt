@@ -1,8 +1,10 @@
-use crate::ir::{Catch, Expression, MatchArm, Pattern, Program, Statement, Tag, Type};
+use crate::ir::{
+    Catch, Expression, MatchArm, Pattern, PatternPayload, Program, Statement, Tag, Type,
+};
 
 use super::{Emitter, rust_type};
 
-const ERRORS: [Type; 15] = [
+const ERRORS: [Type; 16] = [
     Type::Number(crate::ir::Number::I8),
     Type::Number(crate::ir::Number::I16),
     Type::Number(crate::ir::Number::I32),
@@ -18,6 +20,7 @@ const ERRORS: [Type; 15] = [
     Type::Str,
     Type::Range,
     Type::ConversionError,
+    Type::BoundsError,
 ];
 
 pub(super) fn error_variant(ty: Type) -> String {
@@ -27,6 +30,7 @@ pub(super) fn error_variant(ty: Type) -> String {
         Type::Str => "Str".into(),
         Type::Range => "Range".into(),
         Type::ConversionError => "Conversion".into(),
+        Type::BoundsError => "Bounds".into(),
         _ => unreachable!("checked error type"),
     };
     format!("CdtError::{name}")
@@ -147,11 +151,24 @@ impl Emitter {
                 Pattern::Wildcard => "_".into(),
                 Pattern::Binding(symbol) => format!("v_{symbol}"),
                 Pattern::Boolean(value) => value.to_string(),
+                Pattern::Literal(
+                    crate::ir::Literal::Float(value),
+                    Type::Number(crate::ir::Number::F32),
+                ) => {
+                    format!("{:?}_f32", *value as f32)
+                }
+                Pattern::Literal(crate::ir::Literal::Float(value), _) => format!("{value:?}_f64"),
+                Pattern::Literal(value, ty) => super::expression::literal_rust(value, *ty),
+                Pattern::Pair([first, second]) => format!("(v_{first}, v_{second})"),
                 Pattern::Tag(Tag::None, _) => "None".into(),
                 Pattern::Tag(tag, symbol) => {
-                    let payload = symbol
-                        .as_ref()
-                        .map_or_else(|| "_".into(), |symbol| format!("v_{symbol}"));
+                    let payload = match symbol {
+                        None => "_".into(),
+                        Some(PatternPayload::Binding(symbol)) => format!("v_{symbol}"),
+                        Some(PatternPayload::Pair([first, second])) => {
+                            format!("(v_{first}, v_{second})")
+                        }
+                    };
                     format!("{}({payload})", tag.name())
                 }
             };

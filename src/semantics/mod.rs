@@ -3,6 +3,7 @@ mod effects;
 mod expression;
 mod flow;
 mod functions;
+mod ownership;
 
 use std::collections::HashMap;
 
@@ -34,7 +35,7 @@ pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
     effects::infer(&mut functions);
     checker.entry = true;
     checker.result = program.result;
-    let (body, returns) = if program.script {
+    let (mut body, returns) = if program.script {
         checker.statements(&program.body, true)?
     } else {
         checker.block(&program.body, true)?
@@ -45,6 +46,7 @@ pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
             "main can finish without returning an int",
         ));
     }
+    ownership::check(&mut functions, &globals, &mut body)?;
     Ok(ir::Program {
         result: program.result,
         globals,
@@ -61,6 +63,7 @@ struct Binding {
     position: Position,
     constant: Option<Literal>,
     global: bool,
+    parameter: bool,
 }
 
 #[derive(Clone)]
@@ -197,6 +200,18 @@ impl Checker<'_> {
                 } else {
                     self.expression(value, None, guaranteed)?
                 };
+                if value.ty == Type::Void {
+                    return Err(Diagnostic::new(
+                        value.position,
+                        "a binding requires a value",
+                    ));
+                }
+                if self.module_initializers && value.ty == Type::String {
+                    return Err(Diagnostic::new(
+                        value.position,
+                        "owned String bindings must be local in this release",
+                    ));
+                }
                 let constant = if *mutable {
                     None
                 } else {
@@ -222,10 +237,12 @@ impl Checker<'_> {
                         position: *name_position,
                         constant,
                         global,
+                        parameter: false,
                     },
                     *name_position,
                 )?;
                 Lowered::Bind {
+                    shared: false,
                     global,
                     symbol,
                     mutable: *mutable,
@@ -245,6 +262,35 @@ impl Checker<'_> {
                     value: self.expect(value, binding.declared, guaranteed)?,
                 }
             }
+            Source::AssignIndex {
+                owner,
+                index,
+                value,
+            } => {
+                let ast::ExpressionKind::Name(name) = &owner.kind else {
+                    return Err(Diagnostic::new(
+                        owner.position,
+                        "indexed assignment requires a named array or slice",
+                    ));
+                };
+                let binding = self.binding(name, owner.position)?;
+                let owner = self.expression(owner, None, guaranteed)?;
+                let item = match owner.ty {
+                    Type::Fixed(item, _) if binding.mutable => item,
+                    Type::WritableSlice(item) => item,
+                    _ => {
+                        return Err(Diagnostic::new(
+                            owner.position,
+                            "indexed assignment requires a writable array or slice",
+                        ));
+                    }
+                };
+                Lowered::AssignIndex {
+                    owner,
+                    index: self.expect(index, Type::INT, guaranteed)?,
+                    value: self.expect(value, item.ty(), guaranteed)?,
+                }
+            }
             Source::Output { value, newline } => {
                 let name = if *newline { "println" } else { "print" };
                 if self.lookup(name).is_some() {
@@ -258,6 +304,22 @@ impl Checker<'_> {
                     return Err(Diagnostic::new(
                         position,
                         "use '?' to print the value of a checked conversion",
+                    ));
+                }
+                if matches!(
+                    value.ty,
+                    Type::Void
+                        | Type::Option(_)
+                        | Type::Result(..)
+                        | Type::Slice(_)
+                        | Type::Fixed(..)
+                        | Type::WritableSlice(_)
+                        | Type::SplitPair(..)
+                        | Type::SplitResult(..)
+                ) {
+                    return Err(Diagnostic::new(
+                        value.position,
+                        format!("{} has no console representation", value.ty),
                     ));
                 }
                 Lowered::Output {
@@ -325,7 +387,9 @@ impl Checker<'_> {
                     )
                 } else {
                     let iterable = self.expression(iterable, None, guaranteed)?;
-                    if let Type::Slice(item) = iterable.ty {
+                    if let Type::Slice(item) | Type::WritableSlice(item) | Type::Fixed(item, _) =
+                        iterable.ty
+                    {
                         let declared = declared.ok_or_else(|| {
                             Diagnostic::new(
                                 position,
@@ -356,6 +420,7 @@ impl Checker<'_> {
                         position: *name_position,
                         constant: None,
                         global: false,
+                        parameter: false,
                     },
                     *name_position,
                 )?;
@@ -515,6 +580,7 @@ impl Checker<'_> {
             position: definition.body.position,
             constant: None,
             global: false,
+            parameter: false,
         };
         let caller = std::mem::replace(
             &mut self.scopes,

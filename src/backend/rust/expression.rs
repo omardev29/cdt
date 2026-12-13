@@ -1,5 +1,5 @@
 use crate::ir::{
-    Expression, ExpressionKind, Literal, Number, Operator, RangeMember, RangeSearch, Type,
+    Expression, ExpressionKind, Literal, Number, Operator, RangeMember, RangeSearch, Type, UseMode,
 };
 
 use super::Emitter;
@@ -8,7 +8,48 @@ impl Emitter {
     pub fn expression(&mut self, expression: &Expression) -> String {
         match &expression.kind {
             ExpressionKind::Literal(literal) => literal_rust(literal, expression.ty),
-            ExpressionKind::Load(name) => format!("v_{name}"),
+            ExpressionKind::Load(name) => {
+                if self
+                    .parameter_modes
+                    .get(name)
+                    .is_some_and(|mode| *mode != UseMode::Consume)
+                {
+                    format!("(*v_{name})")
+                } else {
+                    format!("v_{name}")
+                }
+            }
+            ExpressionKind::OwnText(value) => format!("String::from({})", self.expression(value)),
+            ExpressionKind::ShareText(value) => {
+                format!("std::rc::Rc::clone(&{})", self.expression(value))
+            }
+            ExpressionKind::TextView(value) => format!("({}).as_str()", self.expression(value)),
+            ExpressionKind::ArrayView(value) => format!("(&({})[..])", self.expression(value)),
+            ExpressionKind::Fixed(items) => {
+                let items = items
+                    .iter()
+                    .map(|item| self.expression(item))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("[{items}]")
+            }
+            ExpressionKind::Split(owner, cut, writable) => {
+                let owner = self.expression(owner);
+                let cut = self.expression(cut);
+                let method = if *writable {
+                    "split_at_mut_checked"
+                } else {
+                    "split_at_checked"
+                };
+                format!(
+                    "{{ let cdt_cut = usize::try_from({cut}).unwrap_or(usize::MAX); ({owner}).{method}(cdt_cut).ok_or(\"split position is outside the array or slice\") }}"
+                )
+            }
+            ExpressionKind::TextAppend(owner, suffix) => {
+                let owner = self.expression(owner);
+                let suffix = self.expression(suffix);
+                format!("({owner}).push_str({suffix})")
+            }
             ExpressionKind::Global(name) => {
                 self.fatal = true;
                 format!(
@@ -23,8 +64,19 @@ impl Emitter {
             } => {
                 let mut expression = String::from("{ ");
                 for (temporary, value) in evaluated {
-                    expression
-                        .push_str(&format!("let v_{temporary} = {}; ", self.expression(value)));
+                    let parameter = fixed.iter().position(|saved| matches!(&saved.kind, ExpressionKind::Load(name) if name == temporary));
+                    let mode = parameter.map_or(UseMode::Read, |parameter| {
+                        self.function_modes[symbol][parameter]
+                    });
+                    let prefix = match (value.ty, mode) {
+                        (Type::String, UseMode::Read) => "&",
+                        (Type::String, UseMode::Modify) => "&mut ",
+                        _ => "",
+                    };
+                    expression.push_str(&format!(
+                        "let v_{temporary} = {prefix}({}); ",
+                        self.expression(value)
+                    ));
                 }
                 let mut arguments: Vec<_> = fixed.iter().map(|arg| self.expression(arg)).collect();
                 if let Some(tail) = variadic {
@@ -70,7 +122,10 @@ impl Emitter {
                 format!("({value}).{member}()")
             }
             ExpressionKind::RangeIndex(value, index) => {
-                let slice = matches!(value.ty, Type::Slice(_));
+                let slice = matches!(
+                    value.ty,
+                    Type::Slice(_) | Type::WritableSlice(_) | Type::Fixed(..)
+                );
                 let value = self.expression(value);
                 let index = self.expression(index);
                 if slice {
@@ -146,6 +201,7 @@ impl Emitter {
                 let error = match value.ty {
                     Type::Conversion(_) => Type::ConversionError,
                     Type::Result(_, err) => err.ty(),
+                    Type::SplitResult(..) => Type::BoundsError,
                     _ => unreachable!("checked Result propagation"),
                 };
                 let value = self.expression(value);
@@ -246,7 +302,7 @@ impl Emitter {
     }
 }
 
-fn literal_rust(literal: &Literal, ty: Type) -> String {
+pub(super) fn literal_rust(literal: &Literal, ty: Type) -> String {
     match literal {
         Literal::Integer(value) => format!("{value}_{}", ty.number().unwrap().rust()),
         Literal::Float(value) if ty == Type::Number(Number::F32) => {

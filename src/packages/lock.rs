@@ -72,6 +72,14 @@ fn graph(packages: &[Manifest]) -> toml::Value {
                         toml::Value::Table(toml::Table::from_iter([
                             ("package".to_owned(), toml::Value::Integer(target as i64)),
                             ("origin".to_owned(), toml::Value::String(dep.origin.clone())),
+                            (
+                                "conditions".to_owned(),
+                                toml::Value::Table(toml::Table::from_iter(
+                                    dep.conditions.iter().map(|(key, value)| {
+                                        (key.clone(), toml::Value::String(value.clone()))
+                                    }),
+                                )),
+                            ),
                         ])),
                     )
                 });

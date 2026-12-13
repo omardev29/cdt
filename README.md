@@ -63,3 +63,18 @@ Git is required only when resolving Git dependencies. Checkouts are cached
 under `.cdt/git/` in the workspace. An entry can also select a `target`,
 a `profile` of `debug` or `release`, and a Boolean `cfg` name with optional
 `!` negation. Dependencies use their own edition and directive configuration.
+
+## Ownership
+
+Version 0.6 supports local owned `String` values via `String(text)`.
+`owner.view()` borrows UTF-8 text and `owner.append(text)` modifies a
+writable owner. cdt infers read, modify, and consume modes from bodies and
+resolved calls, including recursion. A view's loan follows its uses.
+A returned view needs an identifiable parameter or static origin. Eligible
+read-only `const String` owners can share storage when both bindings need
+the value.
+
+Fixed arrays with scalar elements support checked indices, borrowed views,
+and `split_at(cut)`. Matching the two slices lets each side be used
+independently. A writable parent resumes use after its reborrow ends.
+The ownership checks run before Rust export.

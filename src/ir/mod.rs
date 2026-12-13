@@ -37,10 +37,16 @@ pub enum StatementKind {
         symbol: String,
         mutable: bool,
         global: bool,
+        shared: bool,
         value: Expression,
     },
     Assign {
         symbol: String,
+        value: Expression,
+    },
+    AssignIndex {
+        owner: Expression,
+        index: Expression,
         value: Expression,
     },
     Output {
@@ -114,6 +120,13 @@ pub enum ExpressionKind {
         checked: bool,
     },
     Propagate(Box<Expression>),
+    OwnText(Box<Expression>),
+    ShareText(Box<Expression>),
+    TextView(Box<Expression>),
+    ArrayView(Box<Expression>),
+    Fixed(Vec<Expression>),
+    Split(Box<Expression>, Box<Expression>, bool),
+    TextAppend(Box<Expression>, Box<Expression>),
     Construct(Tag, Option<Box<Expression>>),
     Range(Vec<Expression>),
     RangeMember(Box<Expression>, RangeMember),
@@ -138,6 +151,9 @@ pub struct Function {
     pub errors: Vec<Type>,
     pub position: Position,
     pub parameters: Vec<(String, Type)>,
+    pub modes: Vec<UseMode>,
+    pub return_origin: Option<usize>,
+    pub variadic: bool,
     pub body: Vec<Statement>,
 }
 
@@ -186,5 +202,20 @@ pub enum Pattern {
     Wildcard,
     Binding(String),
     Boolean(bool),
-    Tag(Tag, Option<String>),
+    Literal(Literal, Type),
+    Pair([String; 2]),
+    Tag(Tag, Option<PatternPayload>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UseMode {
+    #[default]
+    Read,
+    Modify,
+    Consume,
+}
+
+pub enum PatternPayload {
+    Binding(String),
+    Pair([String; 2]),
 }

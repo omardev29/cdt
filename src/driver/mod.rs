@@ -18,8 +18,7 @@ pub fn compile(options: &Options) -> Result<(), String> {
     let loaded = packages::load(options)?;
     let program =
         semantics::check(loaded.program).map_err(|error| loaded.sources.render(&[error]))?;
-    let mut rust = rust::emit(&program, options.verbose);
-    rust.source_map.set_files(loaded.sources.maps());
+    let rust = rust::emit(&program, options.verbose, loaded.sources.maps());
 
     if options.mode == Mode::Emit {
         let path = options

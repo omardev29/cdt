@@ -20,6 +20,7 @@ pub struct Dependency {
     pub alias: String,
     pub origin: String,
     pub root: PathBuf,
+    pub conditions: BTreeMap<String, String>,
 }
 
 pub fn find(directory: &Path) -> Option<PathBuf> {
@@ -219,6 +220,14 @@ pub fn load(
                 alias: alias.clone(),
                 origin,
                 root: path,
+                conditions: ["profile", "target", "cfg"]
+                    .into_iter()
+                    .filter_map(|name| {
+                        spec.get(name)
+                            .and_then(toml::Value::as_str)
+                            .map(|value| (name.into(), value.into()))
+                    })
+                    .collect(),
             });
         }
     }
