@@ -1,0 +1,21 @@
+[package]
+name = "cdt"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[[test]]
+name = "language"
+path = "tests/language/main.rs"
+
+[[test]]
+name = "cli"
+path = "tests/cli/main.rs"
+
+[[test]]
+name = "rust_output"
+path = "tests/rust_output/main.rs"
+
+[workspace]
+exclude = ["vendor/cdelta-std"]

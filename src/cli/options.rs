@@ -1,0 +1,138 @@
+use std::{ffi::OsString, path::PathBuf};
+
+pub const HELP: &str = "Usage: cdt [options] <file.cdt>\n\n\
+    --script             Treat the file as top-level statements\n\
+    --release            Build the native executable in release mode\n\
+    -O0..-O3, -Os, -Oz   Set Rust's optimization level\n\
+    -o PATH              Set the executable or exported project path\n\
+    -R                   Emit a standalone Rust project\n\
+    -verbose-rust        Include source locations with -R\n\
+    --check              Check source and generated Rust without linking\n\
+    -std=2027            Select the C∆ 2027 draft\n\
+    --target TRIPLE      Select this compiler's native Linux target\n\
+    --deny-unsafe        Forbid unsafe code in the emitted project\n\
+    --help               Show usage\n\
+    --version            Show the cdt version";
+
+pub enum Action {
+    Help,
+    Version,
+    Compile(Options),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Build,
+    Emit,
+    Check,
+}
+
+pub struct Options {
+    pub input: PathBuf,
+    pub output: Option<PathBuf>,
+    pub mode: Mode,
+    pub script: bool,
+    pub release: bool,
+    pub verbose: bool,
+    pub optimization: &'static str,
+    pub target: Option<String>,
+}
+
+pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String> {
+    let mut args = args.into_iter();
+    let mut input = None;
+    let mut output = None;
+    let mut mode = Mode::Build;
+    let mut script = false;
+    let mut release = false;
+    let mut verbose = false;
+    let mut optimization = None;
+    let mut target = None;
+    let mut flags = true;
+    while let Some(argument) = args.next() {
+        match (flags, argument.to_str()) {
+            (true, Some("--")) => flags = false,
+            (true, Some("--help" | "-h")) => return Ok(Action::Help),
+            (true, Some("--version" | "-V")) => return Ok(Action::Version),
+            (true, Some("--script")) => script = true,
+            (true, Some("--release")) => release = true,
+            (true, Some("-verbose-rust")) => verbose = true,
+            (true, Some("--deny-unsafe" | "--locked" | "-std=2027")) => {}
+            (true, Some("-R")) => mode = set_mode(mode, Mode::Emit)?,
+            (true, Some("--check")) => mode = set_mode(mode, Mode::Check)?,
+            (true, Some("-o")) => {
+                if output.is_some() {
+                    return Err("'-o' was provided more than once".into());
+                }
+                output = Some(PathBuf::from(
+                    args.next().ok_or("'-o' requires an output path")?,
+                ));
+            }
+            (true, Some("--target")) => {
+                if target.is_some() {
+                    return Err("'--target' was provided more than once".into());
+                }
+                let requested = args
+                    .next()
+                    .ok_or("'--target' requires a triple")?
+                    .into_string()
+                    .map_err(|_| "invalid target triple")?;
+                if requested != native_linux_target() {
+                    return Err(format!(
+                        "cdt 0.1 supports only its native Linux target ({})",
+                        native_linux_target()
+                    ));
+                }
+                target = Some(requested);
+            }
+            (true, Some("-O")) => optimization = Some("1"),
+            (true, Some("-O0")) => optimization = Some("0"),
+            (true, Some("-O1")) => optimization = Some("1"),
+            (true, Some("-O2")) => optimization = Some("2"),
+            (true, Some("-O3")) => optimization = Some("3"),
+            (true, Some("-Os")) => optimization = Some("s"),
+            (true, Some("-Oz")) => optimization = Some("z"),
+            (true, Some(flag)) if flag.starts_with("-std=") => {
+                return Err("unsupported standard; use -std=2027".into());
+            }
+            (true, Some(flag)) if flag.starts_with('-') => {
+                return Err(format!("unsupported option '{flag}'"));
+            }
+            _ if input.is_some() => return Err("expected exactly one input file".into()),
+            _ => input = Some(PathBuf::from(argument)),
+        }
+    }
+    if verbose && mode != Mode::Emit {
+        return Err("'-verbose-rust' requires '-R'".into());
+    }
+    if output.is_some() && mode == Mode::Check {
+        return Err("'-o' cannot be used with '--check'".into());
+    }
+    Ok(Action::Compile(Options {
+        input: input.ok_or("an input file is required in cdt 0.1")?,
+        output,
+        mode,
+        script,
+        release,
+        verbose,
+        optimization: optimization.unwrap_or(if release { "3" } else { "0" }),
+        target,
+    }))
+}
+
+fn set_mode(current: Mode, requested: Mode) -> Result<Mode, String> {
+    if current == Mode::Build || current == requested {
+        Ok(requested)
+    } else {
+        Err("'-R' and '--check' cannot be combined".into())
+    }
+}
+
+fn native_linux_target() -> String {
+    let environment = if cfg!(target_env = "musl") {
+        "musl"
+    } else {
+        "gnu"
+    };
+    format!("{}-unknown-linux-{environment}", std::env::consts::ARCH)
+}

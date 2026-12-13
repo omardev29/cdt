@@ -6,7 +6,7 @@ Each release is a working vertical slice. The positive counts are cumulative min
 
 | Release | Milestone | Exit criteria |
 | --- | --- | --- |
-| 0.1 | First executable toolchain | From a clean checkout, build with the pinned Rust toolchain and vendored dependencies. Compile simple Linux programs through the CLI to Rust and native executables. Cover `main`, script mode, basic typed values, output, exit status, and a bad source file in release-mode end-to-end tests. **20 positive cases.** |
+| 0.1 | First executable toolchain | Implemented on Linux. From a clean checkout, build with the pinned Rust toolchain and vendored dependencies. Compile simple Linux programs through the CLI to Rust and native executables. Cover `main`, script mode, basic typed values, output, exit status, and a bad source file in release-mode end-to-end tests. **20 positive cases.** |
 | 0.2 | Source-processing frontend | Land indentation and comments, the expression parser, source spans, error recovery, and pre-parser branch selection. Validate one-parameter macro expansion, hygiene, and single evaluation. Establish positive and negative parser fixtures. **40 positive cases.** |
 | 0.3 | Checked scalar language and Rust backend | Run the typed frontend through backend-independent IR to Rust. Cover numeric conversions, comparisons, operators, control flow, scalar constants, fatal failures, and evaluation order. Add generated Rust checks and source-mapped diagnostics. **70 positive cases.** |
 | 0.4 | Functions and typed error flow | Run overloads, default and named arguments, variadics, recursion, `Option`, `Result`, inferred errors, and exhaustive matching through end-to-end cases. Verify cleanup on success and propagation. **100 positive cases.** |

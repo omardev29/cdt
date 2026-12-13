@@ -1,0 +1,118 @@
+#![cfg(target_os = "linux")]
+
+#[path = "../support/mod.rs"]
+mod support;
+
+use support::{Case, stderr};
+
+#[test]
+fn reports_tool_version_and_usage_errors() {
+    let case = Case::new("println(0)\n");
+    let version = case.cdt(&["--version"]);
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        "cdt 0.1.0"
+    );
+    for args in [
+        vec!["--check", "-R", "program.cdt"],
+        vec!["-verbose-rust", "program.cdt"],
+        vec!["-std=2040", "program.cdt"],
+        vec!["--check", "-o", "file", "program.cdt"],
+        vec!["--target", "fictional-os", "program.cdt"],
+    ] {
+        let output = case.cdt(&args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn checks_without_linking_and_accepts_explicit_native_target() {
+    let case = Case::new("func main() -> void:\n\tprintln(12)\n");
+    let target_env = if cfg!(target_env = "musl") {
+        "musl"
+    } else {
+        "gnu"
+    };
+    let triple = format!("{}-unknown-linux-{target_env}", std::env::consts::ARCH);
+    let checked = case.cdt(&[
+        "--check",
+        "--target",
+        &triple,
+        "-std=2027",
+        "--locked",
+        "--deny-unsafe",
+        "program.cdt",
+    ]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    assert!(!case.path("program").exists());
+    let built = case.cdt(&["--target", &triple, "--release", "program.cdt"]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    assert!(case.path("program").is_file());
+}
+
+#[test]
+fn keeps_source_and_existing_export_directory_intact() {
+    let source = "println(12)\n";
+    let case = Case::new(source);
+    let overwrite = case.cdt(&["--script", "-o", "program.cdt", "program.cdt"]);
+    assert_eq!(overwrite.status.code(), Some(1));
+    assert!(stderr(&overwrite).contains("overwrite the source"));
+    assert_eq!(
+        std::fs::read_to_string(case.path("program.cdt")).unwrap(),
+        source
+    );
+    std::fs::create_dir(case.path("existing")).unwrap();
+    let export = case.cdt(&["--script", "-R", "-o", "existing", "program.cdt"]);
+    assert_eq!(export.status.code(), Some(1));
+    assert_eq!(std::fs::read_dir(case.path("existing")).unwrap().count(), 0);
+}
+
+#[test]
+fn diagnoses_invalid_input_before_producing_an_artifact() {
+    for (source, expected) in [
+        ("var number = 2\n", "expected a type annotation"),
+        ("var number: bool = 2\n", "expected bool, found int"),
+        ("if 2:\n\tprintln(1)\n", "expected bool, found int"),
+        (
+            "const value: int = 2\nvalue = 3\n",
+            "cannot assign to const",
+        ),
+        ("println(1 < 2 < 3)\n", "comparisons cannot be chained"),
+        ("println(8 / (2 - 2))\n", "integer divisor is zero"),
+        ("println(9223372036854775808)\n", "out of range for int"),
+        ("println(missing)\n", "unknown binding"),
+        ("var export: int = 1\n", "expected an identifier"),
+        (
+            "var print: int = 1\nprint(2)\n",
+            "binding 'print' is not callable",
+        ),
+        (
+            "if true:\n\tprintln(1)\nelse:\n\tprintln(unknown)\n",
+            "unknown binding",
+        ),
+        (
+            "var value: int = 1\nvar value: int = 2\n",
+            "duplicate binding",
+        ),
+    ] {
+        let case = Case::new(source);
+        let output = case.cdt(&["--script", "--release", "-o", "result", "program.cdt"]);
+        assert_eq!(output.status.code(), Some(1), "{source}");
+        let message = stderr(&output);
+        assert!(message.contains(expected), "{source}: {message}");
+        assert!(message.contains("program.cdt:"));
+        assert!(!case.path("result").exists());
+    }
+}
+
+#[test]
+fn rejects_missing_int_return_and_script_entry_conflict() {
+    let incomplete = Case::new("func main() -> int:\n\tprintln(1)\n");
+    assert!(stderr(&incomplete.cdt(&["program.cdt"])).contains("without returning an int"));
+    let manual = Case::new("func main() -> void:\n\tprintln(1)\n");
+    assert!(
+        stderr(&manual.cdt(&["--script", "program.cdt"]))
+            .contains("function declaration is not supported")
+    );
+}
