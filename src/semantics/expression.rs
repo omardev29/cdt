@@ -33,6 +33,13 @@ impl Checker<'_> {
                 Expression::literal(position, Type::Str, Literal::Text(value.clone()))
             }
             Syntax::Name(name) => {
+                if let Some(&(id, variant)) = self.constructors.get(name) {
+                    let value = self.enum_constructor(id, variant, &[], position, guaranteed)?;
+                    if context == Some(Type::Variant) {
+                        return Self::pack_variant(value);
+                    }
+                    return Ok(value);
+                }
                 if name == "None" && self.lookup(name).is_none() {
                     return self.construct(
                         crate::ir::Tag::None,
@@ -58,8 +65,8 @@ impl Checker<'_> {
             Syntax::Binary(left, operator, right) => {
                 self.binary(position, *operator, left, right, context, guaranteed)?
             }
-            Syntax::Call(name, argument) => {
-                self.call_function(name, argument, position, guaranteed, context)?
+            Syntax::Call(name, argument, types) => {
+                self.call_function(name, argument, types, position, guaranteed, context)?
             }
             Syntax::TextView(owner) => {
                 let value = self.expression(owner, None, guaranteed)?;
@@ -73,13 +80,14 @@ impl Checker<'_> {
                     Type::String => {
                         Expression::new(position, Type::Str, Kind::TextView(Box::new(value)))
                     }
-                    Type::Fixed(item, _) | Type::WritableSlice(item) | Type::Slice(item) => {
-                        Expression::new(
-                            position,
-                            Type::Slice(item),
-                            Kind::ArrayView(Box::new(value)),
-                        )
-                    }
+                    Type::Fixed(item, _)
+                    | Type::Array(item)
+                    | Type::WritableSlice(item)
+                    | Type::Slice(item) => Expression::new(
+                        position,
+                        Type::Slice(item),
+                        Kind::ArrayView(Box::new(value)),
+                    ),
                     ty => {
                         return Err(Diagnostic::new(
                             position,
@@ -88,24 +96,12 @@ impl Checker<'_> {
                     }
                 }
             }
-            Syntax::Fixed(values) => {
-                let Some(Type::Fixed(item, size)) = context else {
-                    return Err(Diagnostic::new(
-                        position,
-                        "an array literal needs an explicit fixed array type in this release",
-                    ));
-                };
-                if size != values.len() {
-                    return Err(Diagnostic::new(
-                        position,
-                        format!("expected {size} array elements, found {}", values.len()),
-                    ));
-                }
-                let values = values
-                    .iter()
-                    .map(|value| self.expect(value, item.ty(), guaranteed))
-                    .collect::<Result<_, _>>()?;
-                Expression::new(position, Type::Fixed(item, size), Kind::Fixed(values))
+            Syntax::Fixed(values) => self.array_literal(values, position, context, guaranteed)?,
+            Syntax::Dictionary(pairs) => {
+                self.dictionary_literal(pairs, position, context, guaranteed)?
+            }
+            Syntax::Collection(owner, op, args) => {
+                self.collection_call(owner, *op, args, position, guaranteed)?
             }
             Syntax::Split(owner, cut) => {
                 let Syntax::Name(name) = &owner.kind else {
@@ -117,7 +113,9 @@ impl Checker<'_> {
                 let binding = self.binding(name, owner.position)?;
                 let owner = self.expression(owner, None, guaranteed)?;
                 let (item, writable) = match owner.ty {
-                    Type::Fixed(item, _) => (item, binding.mutable),
+                    Type::Fixed(item, _) | Type::Array(item) => {
+                        (item, binding.mutable || binding.parameter)
+                    }
                     Type::Slice(item) => (item, false),
                     Type::WritableSlice(item) => (item, true),
                     ty => return Err(Diagnostic::new(position, format!("cannot split {ty}"))),
@@ -176,7 +174,11 @@ impl Checker<'_> {
                 if !(matches!(member, RangeMember::Length)
                     && matches!(
                         value.ty,
-                        Type::Slice(_) | Type::WritableSlice(_) | Type::Fixed(..)
+                        Type::Slice(_)
+                            | Type::WritableSlice(_)
+                            | Type::Fixed(..)
+                            | Type::Array(_)
+                            | Type::Dictionary(..)
                     ))
                 {
                     require_type(value.position, value.ty, Type::Range)?;
@@ -187,24 +189,7 @@ impl Checker<'_> {
                     Kind::RangeMember(Box::new(value), *member),
                 )
             }
-            Syntax::RangeIndex(value, index) => {
-                let value = self.expression(value, None, guaranteed)?;
-                let item = if let Type::Slice(item)
-                | Type::WritableSlice(item)
-                | Type::Fixed(item, _) = value.ty
-                {
-                    item.ty()
-                } else {
-                    require_type(value.position, value.ty, Type::Range)?;
-                    Type::INT
-                };
-                let index = self.expect(index, Type::INT, guaranteed)?;
-                Expression::new(
-                    position,
-                    item,
-                    Kind::RangeIndex(Box::new(value), Box::new(index)),
-                )
-            }
+            Syntax::RangeIndex(value, index) => self.index(value, index, position, guaranteed)?,
             Syntax::RangeSlice(value, bounds) => {
                 let value = self.expect(value, Type::Range, guaranteed)?;
                 let [start, stop, step] = bounds.each_ref().map(Option::as_deref);
@@ -302,6 +287,9 @@ impl Checker<'_> {
                 Expression::new(position, target, Kind::Propagate(Box::new(value)))
             }
         };
+        if context == Some(Type::Variant) && expression.ty != Type::Variant {
+            return Self::pack_variant(expression);
+        }
         Ok(expression)
     }
 
@@ -395,8 +383,13 @@ impl Checker<'_> {
     ) -> Result<Expression, Diagnostic> {
         use Operator::*;
         if matches!(operator, In | NotIn) {
+            let right = self.expression(right, None, guaranteed)?;
+            if let Type::Dictionary(key, _) = right.ty {
+                let left = self.dictionary_key(left, key, guaranteed)?;
+                return Ok(binary(position, Type::Bool, operator, left, right));
+            }
+            require_type(right.position, right.ty, Type::Range)?;
             let left = self.expect(left, Type::INT, guaranteed)?;
-            let right = self.expect(right, Type::Range, guaranteed)?;
             return Ok(binary(position, Type::Bool, operator, left, right));
         }
         if is_logical(operator) {
@@ -430,17 +423,21 @@ impl Checker<'_> {
         let left = self.expression(left, common, guaranteed)?;
         let right = self.expression(
             right,
-            if separate_right { None } else { common },
+            if separate_right {
+                None
+            } else {
+                common.or(Some(left.ty))
+            },
             guaranteed,
         )?;
 
         match operator {
             Equal | NotEqual => {
                 require_type(right.position, right.ty, left.ty)?;
-                if matches!(left.ty, Type::Conversion(_)) {
+                if !left.ty.equatable() {
                     return Err(Diagnostic::new(
                         position,
-                        "conversion results cannot be compared in cdt 0.3",
+                        format!("{} does not support equality", left.ty),
                     ));
                 }
             }

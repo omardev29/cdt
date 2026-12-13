@@ -31,6 +31,7 @@ pub(super) fn error_variant(ty: Type) -> String {
         Type::Range => "Range".into(),
         Type::ConversionError => "Conversion".into(),
         Type::BoundsError => "Bounds".into(),
+        Type::Enum(id) => format!("Enum{id}"),
         _ => unreachable!("checked error type"),
     };
     format!("CdtError::{name}")
@@ -41,7 +42,12 @@ impl Emitter {
         self.line(0, "#[allow(dead_code)]");
         self.line(0, "#[derive(Clone, Copy)]");
         self.line(0, "enum CdtError {");
-        for ty in ERRORS {
+        let errors = || {
+            ERRORS
+                .into_iter()
+                .chain(program.enums.iter().map(|item| Type::Enum(item.id)))
+        };
+        for ty in errors() {
             let name = error_variant(ty);
             let name = name.trim_start_matches("CdtError::");
             let ty = rust_type(ty).replace("&str", "&'static str");
@@ -54,7 +60,7 @@ impl Emitter {
             "fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {",
         );
         self.line(2, "match self {");
-        for ty in ERRORS {
+        for ty in errors() {
             let variant = error_variant(ty);
             self.line(3, format_args!("{variant}(value) => value.fmt(out),"));
         }
@@ -144,6 +150,10 @@ impl Emitter {
     }
 
     pub(super) fn match_block(&mut self, value: &Expression, arms: &[MatchArm], depth: usize) {
+        if matches!(value.ty, Type::Variant | Type::VariantView) {
+            self.variant_match(value, arms, depth);
+            return;
+        }
         let value = self.expression(value);
         self.line(depth, format_args!("match {value} {{"));
         for arm in arms {
@@ -160,6 +170,19 @@ impl Emitter {
                 Pattern::Literal(crate::ir::Literal::Float(value), _) => format!("{value:?}_f64"),
                 Pattern::Literal(value, ty) => super::expression::literal_rust(value, *ty),
                 Pattern::Pair([first, second]) => format!("(v_{first}, v_{second})"),
+                Pattern::Enum(id, variant, fields) => {
+                    let fields = fields
+                        .iter()
+                        .map(|field| {
+                            field
+                                .as_ref()
+                                .map_or_else(|| "_".into(), |name| format!("v_{name}"))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("CdtEnum{id}::V{variant}({fields})")
+                }
+                Pattern::Variant(..) => unreachable!("Variant match has its own lowering"),
                 Pattern::Tag(Tag::None, _) => "None".into(),
                 Pattern::Tag(tag, symbol) => {
                     let payload = match symbol {

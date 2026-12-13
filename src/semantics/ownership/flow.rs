@@ -113,7 +113,7 @@ fn run(
                     .views
                     .insert(symbol.clone(), HashSet::from([Origin::Parameter(index)]));
             }
-            if *ty == Type::String {
+            if ty.owned() {
                 state.mutable.insert(symbol.clone());
             }
         }
@@ -155,7 +155,9 @@ impl Flow<'_> {
         if self.verify && !state.exits {
             for statement in body {
                 if let S::Bind { symbol, value, .. } = &statement.kind
-                    && (matches!(value.ty, Type::String | Type::Fixed(..)) || exclusive(value.ty))
+                    && (value.ty.linear()
+                        || matches!(value.ty, Type::Fixed(..))
+                        || exclusive(value.ty))
                     && state.views.iter().any(|(view, origins)| {
                         after.contains(view) && overlaps(symbol, origins, &state.views)
                     })
@@ -192,7 +194,7 @@ impl Flow<'_> {
             }
             S::Assign { symbol, value } => {
                 self.expression(value, Consume, state, after, &[])?;
-                if matches!(value.ty, Type::String | Type::Fixed(..)) || exclusive(value.ty) {
+                if value.ty.linear() || matches!(value.ty, Type::Fixed(..)) || exclusive(value.ty) {
                     self.check_loan(symbol, value.position, state, after, &[], Modify)?;
                 }
                 state.moved.remove(symbol);
@@ -262,8 +264,10 @@ impl Flow<'_> {
                     self.expression(end, Read, state, after, &[])?;
                 }
                 let mut live = after.clone();
-                if borrowed(iterable.ty) {
-                    if let E::Load(name) = &iterable.kind {
+                if borrowed(iterable.ty) || iterable.ty.owned() {
+                    if !iterable.ty.owned()
+                        && let E::Load(name) = &iterable.kind
+                    {
                         live.insert(name.clone());
                     } else {
                         let iterator = format!(
@@ -303,7 +307,11 @@ impl Flow<'_> {
             S::Match(value, arms) => {
                 self.expression(
                     value,
-                    if exclusive(value.ty) { Consume } else { Read },
+                    if exclusive(value.ty) || value.ty.linear() {
+                        Consume
+                    } else {
+                        Read
+                    },
                     state,
                     after,
                     &[],
@@ -407,9 +415,21 @@ impl Flow<'_> {
                 _ => HashSet::from([Origin::Unknown]),
             },
             E::Propagate(value) => self.origin(value, state),
-            E::Load(name) if value.ty == Type::String => {
-                HashSet::from([Origin::Owner(name.clone())])
+            E::Collection(
+                owner,
+                crate::ir::CollectionOp::Keys | crate::ir::CollectionOp::Values,
+                _,
+            )
+            | E::RangeIndex(owner, _)
+                if borrowed(value.ty) =>
+            {
+                if let E::Load(name) = &owner.kind {
+                    HashSet::from([Origin::Owner(name.clone())])
+                } else {
+                    self.origin(owner, state)
+                }
             }
+            E::Load(name) if value.ty.owned() => HashSet::from([Origin::Owner(name.clone())]),
             E::Load(name) => state
                 .views
                 .get(name)
@@ -478,7 +498,9 @@ impl Flow<'_> {
         use UseMode::*;
         match &value.kind {
             E::Load(name)
-                if matches!(value.ty, Type::String | Type::Fixed(..)) || exclusive(value.ty) =>
+                if value.ty.linear()
+                    || matches!(value.ty, Type::Fixed(..))
+                    || exclusive(value.ty) =>
             {
                 if self.verify {
                     if let Some(&moved) = state.moved.get(name) {
@@ -496,7 +518,7 @@ impl Flow<'_> {
                     }
                     self.check_loan(name, value.position, state, after, held, mode)?;
                 }
-                if mode == Consume && (value.ty == Type::String || exclusive(value.ty)) {
+                if mode == Consume && (value.ty.linear() || exclusive(value.ty)) {
                     state.moved.insert(name.clone(), value.position);
                 }
             }
@@ -525,7 +547,7 @@ impl Flow<'_> {
                 for (mode, argument) in walk::arguments(symbol, evaluated, fixed, self.input.modes)
                 {
                     self.expression(argument, mode, state, after, &held)?;
-                    if mode != Consume && (argument.ty == Type::String || borrowed(argument.ty)) {
+                    if mode != Consume && (argument.ty.owned() || borrowed(argument.ty)) {
                         for origin in self.origin(argument, state) {
                             if let Origin::Owner(owner) = origin {
                                 held.push((owner, mode));
@@ -537,7 +559,7 @@ impl Flow<'_> {
                     && borrowed(value.ty)
                     && self.origin(value, state).contains(&Origin::Unknown)
                     && evaluated.iter().any(|(_, argument)| {
-                        argument.ty == Type::String && !matches!(argument.kind, E::Load(_))
+                        argument.ty.owned() && !matches!(argument.kind, E::Load(_))
                     })
                 {
                     return Err(Diagnostic::new(
@@ -578,12 +600,23 @@ impl Flow<'_> {
                 self.expression(body, mode, state, after, held)?;
             }
             E::Construct(_, Some(payload)) => {
-                self.expression(payload, Read, state, after, held)?;
+                self.expression(payload, Consume, state, after, held)?;
                 self.check_static_payload(payload, state)?;
             }
-            E::Fixed(items) => {
+            E::Dictionary(pairs) => {
+                for (key, item) in pairs {
+                    self.expression(key, Consume, state, after, held)?;
+                    self.expression(item, Consume, state, after, held)?;
+                    self.check_static_payload(item, state)?;
+                }
+            }
+            E::PackVariant(value) => {
+                self.expression(value, Consume, state, after, held)?;
+                self.check_static_payload(value, state)?;
+            }
+            E::Fixed(items) | E::Array(items) | E::EnumValue(_, _, items) => {
                 for item in items {
-                    self.expression(item, Read, state, after, held)?;
+                    self.expression(item, Consume, state, after, held)?;
                     self.check_static_payload(item, state)?;
                 }
             }

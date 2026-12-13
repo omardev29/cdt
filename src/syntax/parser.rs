@@ -8,8 +8,10 @@ use super::{
     lexer::{Kind, Token},
 };
 
+mod enums;
 mod flow;
 mod functions;
+mod generics;
 mod modules;
 mod range;
 
@@ -43,11 +45,20 @@ struct Parser {
     tokens: Tokens,
     function_names: std::collections::HashSet<String>,
     imported_names: std::collections::HashSet<String>,
+    enum_types: std::collections::HashMap<String, usize>,
+    type_variables: std::collections::HashMap<String, usize>,
     errors: Vec<Diagnostic>,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
+        let enum_types: std::collections::HashMap<_, _> = tokens
+            .windows(2)
+            .filter_map(|pair| match (&pair[0].kind, &pair[1].kind) {
+                (Kind::Enum, Kind::Identifier(name)) => Some((name.clone(), pair[0].position.line)),
+                _ => None,
+            })
+            .collect();
         Self {
             function_names: tokens
                 .windows(2)
@@ -57,7 +68,9 @@ impl Parser {
                 })
                 .collect(),
             tokens: Tokens(tokens.into()),
-            imported_names: std::collections::HashSet::new(),
+            imported_names: enum_types.keys().cloned().collect(),
+            enum_types,
+            type_variables: Default::default(),
             errors: Vec::new(),
         }
     }
@@ -113,7 +126,16 @@ impl Parser {
         }
         let position = self.peek().position;
         let name = self.name()?;
-        if matches!(name.as_str(), "Slice" | "Option" | "Result") {
+        if let Some(&id) = self.type_variables.get(&name) {
+            return Ok(Type::Generic(id));
+        }
+        if let Some(&id) = self.enum_types.get(&name) {
+            return Ok(Type::Enum(id));
+        }
+        if matches!(
+            name.as_str(),
+            "Slice" | "Array" | "Dictionary" | "Option" | "Result"
+        ) {
             self.expect(Kind::LeftBracket, "expected '[' after the type constructor")?;
             let item_position = self.peek().position;
             let first = self.type_name()?.atom().ok_or_else(|| {
@@ -124,6 +146,27 @@ impl Parser {
             })?;
             let ty = match name.as_str() {
                 "Slice" => Type::Slice(first),
+                "Array" if first != crate::ir::Atom::Void => Type::Array(first),
+                "Dictionary" => {
+                    self.expect(Kind::Comma, "expected ',' before the dictionary value type")?;
+                    let item = self
+                        .type_name()?
+                        .atom()
+                        .filter(|item| *item != crate::ir::Atom::Void);
+                    let Some(item) = item.filter(|_| first.key()) else {
+                        return Err(Diagnostic::new(
+                            position,
+                            "invalid dictionary key or value type",
+                        ));
+                    };
+                    Type::Dictionary(first, item)
+                }
+                "Array" => {
+                    return Err(Diagnostic::new(
+                        position,
+                        "an array element needs a value type",
+                    ));
+                }
                 "Option" => Type::Option(first),
                 _ => {
                     self.expect(Kind::Comma, "expected ',' before the error type")?;
@@ -150,6 +193,7 @@ impl Parser {
             "bool" => Ok(Type::Bool),
             "str" => Ok(Type::Str),
             "String" => Ok(Type::String),
+            "Variant" => Ok(Type::Variant),
             "Range" => Ok(Type::Range),
             "ConversionError" => Ok(Type::ConversionError),
             "BoundsError" => Ok(Type::BoundsError),
@@ -415,34 +459,57 @@ impl Parser {
                             position,
                             format!("unsupported statement or call '{name}'"),
                         );
-                        return Err(if self.peek().kind == Kind::LeftParen {
-                            error.suggest(&name, PRELUDE_CALLS)
-                        } else {
-                            error.suggest(
-                                &name,
-                                [
-                                    "auto",
-                                    "var",
-                                    "const",
-                                    "constexpr",
-                                    "inline",
-                                    "return",
-                                    "while",
-                                    "for",
-                                    "if",
-                                    "elif",
-                                    "else",
-                                    "break",
-                                    "continue",
-                                ],
-                            )
-                        });
+                        return Err(
+                            if matches!(self.peek().kind, Kind::LeftParen | Kind::DoubleColon) {
+                                error.suggest(&name, PRELUDE_CALLS)
+                            } else {
+                                error.suggest(
+                                    &name,
+                                    [
+                                        "auto",
+                                        "var",
+                                        "const",
+                                        "constexpr",
+                                        "inline",
+                                        "return",
+                                        "while",
+                                        "for",
+                                        "if",
+                                        "elif",
+                                        "else",
+                                        "break",
+                                        "continue",
+                                    ],
+                                )
+                            },
+                        );
                     }
                 };
+                use crate::ir::OutputStream;
                 self.expect(Kind::LeftParen, "expected '(' after output function")?;
-                let value = self.expression(0)?;
+                let mut value = self.expression(0)?;
+                let stream = if self.take_if(&Kind::Comma) {
+                    let stream = match &value.kind {
+                        ExpressionKind::Name(name) if name == "stdout" => OutputStream::Stdout,
+                        ExpressionKind::Name(name) if name == "stderr" => OutputStream::Stderr,
+                        _ => {
+                            return Err(Diagnostic::new(
+                                value.position,
+                                "expected stdout or stderr before the output value",
+                            ));
+                        }
+                    };
+                    value = self.expression(0)?;
+                    stream
+                } else {
+                    OutputStream::Stdout
+                };
                 self.expect(Kind::RightParen, "expected ')' after output argument")?;
-                StatementKind::Output { value, newline }
+                StatementKind::Output {
+                    value,
+                    newline,
+                    stream,
+                }
             }
         };
         Ok(Statement { position, kind })
@@ -456,6 +523,7 @@ impl Parser {
         let position = token.position;
         let mut left = match token.kind {
             Kind::LeftBracket => self.fixed_literal(position)?,
+            Kind::LeftBrace => self.dictionary_literal(position)?,
             Kind::LeftParen => {
                 let value = self.expression(0)?;
                 self.expect(Kind::RightParen, "expected ')' after expression")?;
@@ -473,7 +541,9 @@ impl Parser {
                 position,
                 kind: ExpressionKind::Text(value),
             },
-            Kind::Identifier(name) if self.peek().kind == Kind::LeftParen => {
+            Kind::Identifier(name)
+                if matches!(self.peek().kind, Kind::LeftParen | Kind::DoubleColon) =>
+            {
                 self.call(name, position)?
             }
             Kind::Identifier(name) => Expression {
@@ -550,6 +620,7 @@ impl Parser {
         name: String,
         position: crate::diagnostics::Position,
     ) -> Result<Expression, Diagnostic> {
+        let types = self.explicit_types()?;
         self.expect(Kind::LeftParen, "expected '(' after call name")?;
         let kind = match name.as_str() {
             "convert" => {
@@ -602,7 +673,7 @@ impl Parser {
                             .collect::<Result<_, _>>()?,
                     )
                 } else {
-                    ExpressionKind::Call(name, arguments)
+                    ExpressionKind::Call(name, arguments, types)
                 }
             }
         };
@@ -656,7 +727,7 @@ impl Parser {
                     && self.imported_names.contains(name)
                 {
                     self.qualified_tail(name)?;
-                    if self.peek().kind == Kind::LeftParen {
+                    if matches!(self.peek().kind, Kind::LeftParen | Kind::DoubleColon) {
                         value = self.call(std::mem::take(name), value.position)?;
                     }
                     continue;

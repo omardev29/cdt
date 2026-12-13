@@ -382,6 +382,7 @@ When two providers implement a portable operation, both adapters preserve the sa
 ### Console, text, and files
 
 `print(value)` and `println(value)` represent the argument and write to standard output. `println` adds LF. Both return `Result[void, IoError]` with `Ok()` for success. A write failure can leave partial output. The caller chooses to inspect, discard, or propagate the result with `?`.
+An optional first argument selects the stream. `println(stderr, value)` writes to standard error. `stdout` explicitly selects the default stream. `print` accepts the same selectors and omits the newline.
 
 `input(prompt, Type)` writes and flushes the prompt, reads one line, and returns `Result[Type, InputError]`. Its second argument is a type resolved at transpilation. `InputError` distinguishes malformed input, end of input, read failure, and prompt-write failure. Integer input and `parse_int` accept a decimal digit sequence with optional sign, trim surrounding whitespace, and check the range. `parse_int` returns `Result[int, ParseError]`.
 

@@ -10,6 +10,27 @@ impl Parser {
         let position = self.peek().position;
         let name = self.name()?;
         let receiver = Box::new(receiver);
+        if let Some(operation) = crate::ir::CollectionOp::from_name(&name) {
+            self.expect(Kind::LeftParen, "expected '(' after collection method")?;
+            let arguments = self
+                .call_arguments()?
+                .into_iter()
+                .map(|argument| {
+                    if argument.name.is_some() {
+                        Err(Diagnostic::new(
+                            argument.value.position,
+                            "collection methods take positional arguments",
+                        ))
+                    } else {
+                        Ok(argument.value)
+                    }
+                })
+                .collect::<Result<_, _>>()?;
+            return Ok(Expression {
+                position,
+                kind: ExpressionKind::Collection(receiver, operation, arguments),
+            });
+        }
         let kind = match name.as_str() {
             "split_at" => {
                 self.expect(Kind::LeftParen, "expected '(' after split_at")?;
@@ -143,6 +164,31 @@ impl Parser {
         Ok(Expression {
             position,
             kind: ExpressionKind::Fixed(elements),
+        })
+    }
+}
+
+impl Parser {
+    pub(super) fn dictionary_literal(
+        &mut self,
+        position: Position,
+    ) -> Result<Expression, Diagnostic> {
+        let mut entries = Vec::new();
+        while !self.take_if(&Kind::RightBrace) {
+            let key = self.expression(0)?;
+            self.expect(Kind::Colon, "expected ':' between dictionary key and value")?;
+            entries.push((key, self.expression(0)?));
+            if !self.take_if(&Kind::Comma) {
+                self.expect(
+                    Kind::RightBrace,
+                    "expected ',' or '}' after dictionary entry",
+                )?;
+                break;
+            }
+        }
+        Ok(Expression {
+            position,
+            kind: ExpressionKind::Dictionary(entries),
         })
     }
 }

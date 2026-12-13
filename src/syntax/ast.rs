@@ -13,6 +13,7 @@ pub struct Program {
     pub using: Vec<(bool, Path)>,
     pub exported_values: std::collections::HashSet<String>,
     pub functions: Vec<Function>,
+    pub enums: Vec<Enumeration>,
     pub macros: Vec<Macro>,
     pub body: Vec<Statement>,
 }
@@ -50,6 +51,7 @@ pub enum StatementKind {
         value: Expression,
     },
     Output {
+        stream: crate::ir::OutputStream,
         value: Expression,
         newline: bool,
     },
@@ -94,7 +96,7 @@ pub enum ExpressionKind {
     Name(String),
     Unary(Operator, Box<Expression>),
     Binary(Box<Expression>, Operator, Box<Expression>),
-    Call(String, Vec<Argument>),
+    Call(String, Vec<Argument>, Vec<Type>),
     Select {
         condition: Box<Expression>,
         yes: Box<Expression>,
@@ -108,6 +110,8 @@ pub enum ExpressionKind {
     Propagate(Box<Expression>),
     TextView(Box<Expression>),
     Fixed(Vec<Expression>),
+    Dictionary(Vec<(Expression, Expression)>),
+    Collection(Box<Expression>, crate::ir::CollectionOp, Vec<Expression>),
     Split(Box<Expression>, Box<Expression>),
     TextAppend(Box<Expression>, Box<Expression>),
     Range(Vec<Expression>),
@@ -124,6 +128,7 @@ pub struct Function {
     pub name: String,
     pub position: Position,
     pub parameters: Vec<Parameter>,
+    pub generics: Vec<GenericParameter>,
     pub result: Type,
     pub body: Vec<Statement>,
 }
@@ -165,6 +170,7 @@ pub enum Pattern {
     Binding(PatternBinding),
     Boolean(bool),
     Literal(Expression),
+    Enum(String, Vec<Option<PatternBinding>>),
     Pair([PatternBinding; 2]),
     Tag(crate::ir::Tag, Option<PatternPayload>),
 }
@@ -199,4 +205,33 @@ pub enum ImportAlias {
 pub enum PatternPayload {
     Binding(PatternBinding),
     Pair([PatternBinding; 2]),
+}
+
+#[derive(Debug, Clone)]
+pub struct Enumeration {
+    pub id: usize,
+    pub name: String,
+    pub position: Position,
+    pub exported: bool,
+    pub variants: Vec<(String, Vec<Parameter>)>,
+}
+
+impl Enumeration {
+    pub fn constructor(&self, index: usize) -> String {
+        format!("cdt_enum_{}_v{index}", self.id)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GenericParameter {
+    pub name: String,
+    pub position: Position,
+    pub bounds: Vec<Bound>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    Numeric,
+    Integral,
+    Equatable,
 }

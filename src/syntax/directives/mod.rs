@@ -249,8 +249,8 @@ impl Scanner {
                             column: index + 1,
                         })
                     }
-                    ('(' | '[', _) if active => self.parentheses += 1,
-                    (')' | ']', _) if active => {
+                    ('(' | '[' | '{', _) if active => self.parentheses += 1,
+                    (')' | ']' | '}', _) if active => {
                         self.parentheses = self.parentheses.saturating_sub(1)
                     }
                     _ => {}

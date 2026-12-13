@@ -24,6 +24,7 @@ pub struct Program {
     pub result: Type,
     pub globals: Vec<Statement>,
     pub functions: Vec<Function>,
+    pub enums: Vec<Enumeration>,
     pub body: Vec<Statement>,
 }
 
@@ -50,6 +51,7 @@ pub enum StatementKind {
         value: Expression,
     },
     Output {
+        stream: crate::ir::OutputStream,
         value: Expression,
         newline: bool,
     },
@@ -125,6 +127,11 @@ pub enum ExpressionKind {
     TextView(Box<Expression>),
     ArrayView(Box<Expression>),
     Fixed(Vec<Expression>),
+    Array(Vec<Expression>),
+    Dictionary(Vec<(Expression, Expression)>),
+    Collection(Box<Expression>, CollectionOp, Vec<Expression>),
+    PackVariant(Box<Expression>),
+    EnumValue(usize, usize, Vec<Expression>),
     Split(Box<Expression>, Box<Expression>, bool),
     TextAppend(Box<Expression>, Box<Expression>),
     Construct(Tag, Option<Box<Expression>>),
@@ -203,6 +210,8 @@ pub enum Pattern {
     Binding(String),
     Boolean(bool),
     Literal(Literal, Type),
+    Variant(Type, String),
+    Enum(usize, usize, Vec<Option<String>>),
     Pair([String; 2]),
     Tag(Tag, Option<PatternPayload>),
 }
@@ -218,4 +227,54 @@ pub enum UseMode {
 pub enum PatternPayload {
     Binding(String),
     Pair([String; 2]),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum OutputStream {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CollectionOp {
+    Get,
+    Push,
+    Pop,
+    Reserve,
+    Insert,
+    Remove,
+    Keys,
+    Values,
+}
+
+impl CollectionOp {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "get" => Self::Get,
+            "push" => Self::Push,
+            "pop" => Self::Pop,
+            "reserve" => Self::Reserve,
+            "insert" => Self::Insert,
+            "remove" => Self::Remove,
+            "keys" => Self::Keys,
+            "values" => Self::Values,
+            _ => return None,
+        })
+    }
+
+    pub fn mutates(self) -> bool {
+        matches!(
+            self,
+            Self::Push | Self::Pop | Self::Reserve | Self::Insert | Self::Remove
+        )
+    }
+
+    pub fn consumes_argument(self, index: usize) -> bool {
+        matches!(self, Self::Push) || (self == Self::Insert && index <= 1)
+    }
+}
+
+pub struct Enumeration {
+    pub id: usize,
+    pub variants: Vec<Vec<Type>>,
 }

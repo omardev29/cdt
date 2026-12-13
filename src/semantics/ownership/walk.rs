@@ -38,6 +38,31 @@ pub(super) fn direct<'a>(
                 walk(argument, mode);
             }
         }
+        E::Collection(owner, operation, args) => {
+            for (index, value) in args.iter().enumerate() {
+                walk(
+                    value,
+                    if operation.consumes_argument(index) {
+                        Consume
+                    } else {
+                        Read
+                    },
+                );
+            }
+            walk(owner, if operation.mutates() { Modify } else { Read });
+        }
+        E::PackVariant(value) => walk(value, Consume),
+        E::Array(values) | E::EnumValue(_, _, values) => {
+            for value in values {
+                walk(value, Consume);
+            }
+        }
+        E::Dictionary(pairs) => {
+            for (key, value) in pairs {
+                walk(key, Consume);
+                walk(value, Consume);
+            }
+        }
         E::TextAppend(owner, suffix) => {
             walk(owner, Modify);
             walk(suffix, Read);
@@ -62,8 +87,8 @@ pub(super) fn direct<'a>(
         | E::ShareText(value)
         | E::TextView(value)
         | E::ArrayView(value)
-        | E::RangeMember(value, _)
-        | E::Construct(_, Some(value)) => walk(value, Read),
+        | E::RangeMember(value, _) => walk(value, Read),
+        E::Construct(_, Some(value)) => walk(value, Consume),
         E::Binary(left, _, right) | E::RangeIndex(left, right) | E::RangeSearch(left, _, right) => {
             walk(left, Read);
             walk(right, Read);
@@ -149,7 +174,12 @@ pub(super) fn block(
                 }
             }
             S::Match(value, arms) => {
-                expression(value, Read, modes, visit);
+                expression(
+                    value,
+                    if value.ty.linear() { Consume } else { Read },
+                    modes,
+                    visit,
+                );
                 for arm in arms {
                     if let Some(guard) = &arm.guard {
                         expression(guard, Read, modes, visit);

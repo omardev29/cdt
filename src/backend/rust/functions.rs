@@ -28,12 +28,13 @@ impl Emitter {
                     } else {
                         ""
                     };
-                    if *ty == Type::String {
+                    if ty.owned() {
+                        let storage = rust_type(*ty).replace('&', "&'static ");
                         self.parameter_modes.insert(name.clone(), *mode);
                         match mode {
-                            UseMode::Read => format!("v_{name}: &{lifetime}String"),
-                            UseMode::Modify => format!("v_{name}: &{lifetime}mut String"),
-                            UseMode::Consume => format!("mut v_{name}: String"),
+                            UseMode::Read => format!("v_{name}: &{lifetime}{storage}"),
+                            UseMode::Modify => format!("v_{name}: &{lifetime}mut {storage}"),
+                            UseMode::Consume => format!("mut v_{name}: {storage}"),
                         }
                     } else {
                         let storage = rust_type(*ty);
@@ -70,12 +71,7 @@ impl Emitter {
                     .join(", ");
                 self.line(0, format_args!("// Inferred errors: {names}"));
             }
-            if self.verbose
-                && function
-                    .parameters
-                    .iter()
-                    .any(|(_, ty)| *ty == Type::String)
-            {
+            if self.verbose && function.parameters.iter().any(|(_, ty)| ty.owned()) {
                 let modes = &function.modes;
                 self.line(0, format_args!("// Parameter modes: {modes:?}"));
             }

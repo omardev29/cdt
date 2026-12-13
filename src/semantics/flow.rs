@@ -81,7 +81,7 @@ impl Checker<'_> {
             }
             if catch
                 .ty
-                .is_some_and(|ty| ty == Type::Void || ty.atom().is_none())
+                .is_some_and(|ty| ty == Type::Void || ty.atom().is_none() || ty.linear())
             {
                 return Err(Diagnostic::new(
                     catch.position,
@@ -110,6 +110,10 @@ impl Checker<'_> {
         guaranteed: bool,
     ) -> Result<(ir::StatementKind, bool), Diagnostic> {
         let value = self.expression(source, None, guaranteed)?;
+        let variant_count = match value.ty {
+            Type::Enum(id) => self.enums[&id].variants.len(),
+            _ => 2,
+        };
         let mut covering = HashSet::new();
         let mut all = false;
         let mut returns = true;
@@ -122,12 +126,74 @@ impl Checker<'_> {
             let (pattern, coverage) = match &arm.pattern {
                 ast::Pattern::Wildcard => (ir::Pattern::Wildcard, None),
                 ast::Pattern::Binding(binding) => {
-                    let symbol = self.lower_pattern_binding(binding, value.ty)?;
-                    (ir::Pattern::Binding(symbol), None)
+                    if matches!(value.ty, Type::Variant | Type::VariantView) {
+                        if binding.ty == Type::Variant {
+                            if value.ty == Type::Variant && arm.guard.is_some() {
+                                return Err(Diagnostic::new(
+                                    binding.position,
+                                    "whole Variant bindings cannot move in a guard",
+                                ));
+                            }
+                            let symbol =
+                                self.pattern_binding(&binding.name, value.ty, binding.position)?;
+                            (ir::Pattern::Binding(symbol), None)
+                        } else {
+                            if value.ty == Type::VariantView && binding.ty.linear() {
+                                return Err(Diagnostic::new(
+                                    binding.position,
+                                    "cannot move an owned payload out of a borrowed Variant",
+                                ));
+                            }
+                            if binding.ty.linear() && arm.guard.is_some() {
+                                return Err(Diagnostic::new(
+                                    binding.position,
+                                    "guarded extraction currently requires a copyable payload",
+                                ));
+                            }
+                            if matches!(binding.ty, Type::Void | Type::Error)
+                                || super::ownership::borrowed(binding.ty) && binding.ty != Type::Str
+                            {
+                                return Err(Diagnostic::new(
+                                    binding.position,
+                                    "this type is not an owned Variant payload",
+                                ));
+                            }
+                            let symbol =
+                                self.pattern_binding(&binding.name, binding.ty, binding.position)?;
+                            (ir::Pattern::Variant(binding.ty, symbol), None)
+                        }
+                    } else {
+                        let symbol = self.lower_pattern_binding(binding, value.ty)?;
+                        (ir::Pattern::Binding(symbol), None)
+                    }
                 }
                 ast::Pattern::Boolean(literal) => {
                     require_type(arm.position, value.ty, Type::Bool)?;
-                    (ir::Pattern::Boolean(*literal), Some(u8::from(*literal)))
+                    (ir::Pattern::Boolean(*literal), Some(usize::from(*literal)))
+                }
+                ast::Pattern::Enum(name, bindings) => {
+                    let Some(&(id, variant)) = self.constructors.get(name) else {
+                        return Err(Diagnostic::new(arm.position, "unknown enum variant"));
+                    };
+                    require_type(arm.position, value.ty, Type::Enum(id))?;
+                    let fields = &self.enums[&id].variants[variant].1;
+                    if fields.len() != bindings.len() {
+                        return Err(Diagnostic::new(
+                            arm.position,
+                            "enum pattern must cover each variant field",
+                        ));
+                    }
+                    let symbols = bindings
+                        .iter()
+                        .zip(fields)
+                        .map(|(binding, field)| {
+                            binding
+                                .as_ref()
+                                .map(|binding| self.lower_pattern_binding(binding, field.ty))
+                                .transpose()
+                        })
+                        .collect::<Result<_, _>>()?;
+                    (ir::Pattern::Enum(id, variant, symbols), Some(variant))
                 }
                 ast::Pattern::Literal(literal) => {
                     let literal = self.expect(literal, value.ty, guaranteed)?;
@@ -181,20 +247,23 @@ impl Checker<'_> {
                 .map(|guard| self.expect(guard, Type::Bool, false))
                 .transpose()?;
             if guard.is_some()
-                && matches!(
-                    value.ty,
-                    Type::SplitPair(_, true) | Type::SplitResult(_, true)
-                )
+                && (value.ty.linear() && !matches!(value.ty, Type::Variant)
+                    || matches!(
+                        value.ty,
+                        Type::SplitPair(_, true) | Type::SplitResult(_, true)
+                    ))
             {
                 return Err(Diagnostic::new(
                     arm.position,
-                    "guards on writable slice pairs are not supported",
+                    "guards on owned aggregate payloads are not supported",
                 ));
             }
-            if guard.is_none() && !matches!(pattern, ir::Pattern::Literal(..)) {
+            if guard.is_none()
+                && !matches!(pattern, ir::Pattern::Literal(..) | ir::Pattern::Variant(..))
+            {
                 if let Some(variant) = coverage {
                     covering.insert(variant);
-                    all = covering.len() == 2;
+                    all = covering.len() == variant_count;
                 } else {
                     all = true;
                 }

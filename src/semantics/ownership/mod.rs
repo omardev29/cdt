@@ -27,7 +27,7 @@ pub(super) fn check(
                 .parameters
                 .iter()
                 .enumerate()
-                .filter(|(_, (_, ty))| *ty == Type::String)
+                .filter(|(_, (_, ty))| ty.owned())
                 .map(|(index, (name, _))| (name.as_str(), index))
                 .collect();
             let mut required = modes[&function.symbol].clone();
@@ -139,6 +139,8 @@ pub(super) fn borrowed(ty: Type) -> bool {
     matches!(
         ty,
         Type::Str
+            | Type::VariantView
+            | Type::DictionaryIter(..)
             | Type::Slice(_)
             | Type::WritableSlice(_)
             | Type::SplitPair(..)

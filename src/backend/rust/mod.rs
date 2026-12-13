@@ -1,3 +1,4 @@
+mod collections;
 mod expression;
 mod flow;
 mod functions;
@@ -45,6 +46,7 @@ pub fn emit(
         "#![allow(unused_variables, unused_mut, unused_parens, unused_labels, unreachable_code)]",
     );
     emitter.line(0, "");
+    emitter.enums(program);
     emitter.functions(program);
     emitter.entry(program);
     if emitter.fatal {
@@ -85,6 +87,17 @@ fn rust_type(ty: Type) -> String {
         Type::ConversionError | Type::BoundsError => "&str".into(),
         Type::Error => "CdtError".into(),
         Type::Slice(item) => format!("&[{}]", rust_type(item.ty())),
+        Type::Array(item) => format!("Vec<{}>", rust_type(item.ty())),
+        Type::Dictionary(key, item) => format!(
+            "cdelta_std::collections::Dictionary<{}, {}>",
+            rust_type(key.ty()),
+            rust_type(item.ty())
+        ),
+        Type::DictionaryIter(..) => "_".into(),
+        Type::Variant => "Box<dyn std::any::Any>".into(),
+        Type::VariantView => "&dyn std::any::Any".into(),
+        Type::Enum(id) => format!("CdtEnum{id}"),
+        Type::Generic(_) => unreachable!("generic types are specialized before Rust emission"),
         Type::WritableSlice(item) => format!("&mut [{}]", rust_type(item.ty())),
         Type::Fixed(item, size) => format!("[{}; {size}]", rust_type(item.ty())),
         Type::SplitPair(item, writable) => {
@@ -183,13 +196,21 @@ impl Emitter {
                     "{{ let cdt_index = usize::try_from({index}).unwrap_or(usize::MAX); if cdt_index >= ({owner}).len() {{ cdt_fatal(\"array or slice index is out of bounds\"); }} let cdt_value = {value}; ({owner})[cdt_index] = cdt_value; }}"
                 ));
             }
-            StatementKind::Output { value, newline } => {
+            StatementKind::Output {
+                value,
+                newline,
+                stream,
+            } => {
+                let writer = match stream {
+                    crate::ir::OutputStream::Stdout => "write_stdout",
+                    crate::ir::OutputStream::Stderr => "write_stderr",
+                };
                 let borrow = if value.ty == Type::String { "&" } else { "" };
                 let value = self.expression(value);
                 self.line(
                     depth,
                     format_args!(
-                        "let _ = cdelta_std::console::write_stdout({borrow}{value}, {newline});"
+                        "let _ = cdelta_std::console::{writer}({borrow}{value}, {newline});"
                     ),
                 );
             }
@@ -232,6 +253,7 @@ impl Emitter {
                 end,
                 body,
             } => {
+                let translation = Self::collection_iterator(iterable.ty);
                 let slice = matches!(
                     iterable.ty,
                     Type::Slice(_) | Type::WritableSlice(_) | Type::Fixed(..)
@@ -240,6 +262,8 @@ impl Emitter {
                 let iterable = if let Some(end) = end {
                     let end = self.expression(end);
                     format!("({iterable})..({end})")
+                } else if let Some((iter, map)) = translation {
+                    format!("({iterable}){iter}{map}")
                 } else if slice {
                     format!("({iterable}).iter().copied()")
                 } else {

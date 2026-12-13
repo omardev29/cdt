@@ -1,8 +1,11 @@
+mod collections;
 mod constants;
 mod effects;
+mod enums;
 mod expression;
 mod flow;
 mod functions;
+mod generics;
 mod ownership;
 
 use std::collections::HashMap;
@@ -14,6 +17,7 @@ use crate::{
 };
 
 pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
+    generics::check_templates(&program.functions)?;
     let mut checker = Checker {
         result: program.result,
         scopes: vec![HashMap::new()],
@@ -26,13 +30,16 @@ pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
         loops: 0,
         ended_bindings: HashMap::new(),
         functions: functions::register(&program.functions)?,
+        enums: program.enums.iter().map(|item| (item.id, item)).collect(),
+        constructors: enums::constructors(&program.enums),
+        pending: Vec::new(),
+        substitutions: Vec::new(),
         module_initializers: true,
         entry: false,
     };
     let (globals, _) = checker.statements(&program.globals, true)?;
     checker.module_initializers = false;
     let mut functions = checker.function_bodies(&program.functions)?;
-    effects::infer(&mut functions);
     checker.entry = true;
     checker.result = program.result;
     let (mut body, returns) = if program.script {
@@ -46,11 +53,15 @@ pub fn check(program: ast::Program) -> Result<ir::Program, Diagnostic> {
             "main can finish without returning an int",
         ));
     }
+    checker.entry = false;
+    checker.specialized_bodies(&program.functions, &mut functions)?;
+    effects::infer(&mut functions);
     ownership::check(&mut functions, &globals, &mut body)?;
     Ok(ir::Program {
         result: program.result,
         globals,
         functions,
+        enums: enums::lower(&program.enums),
         body,
     })
 }
@@ -75,6 +86,10 @@ struct Checker<'a> {
     next_symbol: usize,
     loops: usize,
     functions: functions::Overloads<'a>,
+    enums: HashMap<usize, &'a ast::Enumeration>,
+    constructors: HashMap<String, (usize, usize)>,
+    pending: Vec<(usize, Vec<Type>)>,
+    substitutions: Vec<Type>,
     module_initializers: bool,
     entry: bool,
 }
@@ -192,11 +207,14 @@ impl Checker<'_> {
                 static_value,
                 value,
             } => {
-                if *declared == Some(Type::Void) {
+                let declared = declared
+                    .map(|ty| self.resolve_type(ty, position))
+                    .transpose()?;
+                if declared == Some(Type::Void) {
                     return Err(Diagnostic::new(position, "bindings cannot have type void"));
                 }
                 let mut value = if let Some(declared) = declared {
-                    self.expect(value, *declared, guaranteed)?
+                    self.expect(value, declared, guaranteed)?
                 } else {
                     self.expression(value, None, guaranteed)?
                 };
@@ -206,10 +224,10 @@ impl Checker<'_> {
                         "a binding requires a value",
                     ));
                 }
-                if self.module_initializers && value.ty == Type::String {
+                if self.module_initializers && value.ty.linear() {
                     return Err(Diagnostic::new(
                         value.position,
-                        "owned String bindings must be local in this release",
+                        "owned collection and String bindings must be local in this release",
                     ));
                 }
                 let constant = if *mutable {
@@ -275,8 +293,28 @@ impl Checker<'_> {
                 };
                 let binding = self.binding(name, owner.position)?;
                 let owner = self.expression(owner, None, guaranteed)?;
+                if let Type::Dictionary(key, item) = owner.ty {
+                    if !binding.mutable && !binding.parameter {
+                        return Err(Diagnostic::new(
+                            owner.position,
+                            "dictionary assignment needs a mutable binding",
+                        ));
+                    }
+                    return Ok((
+                        ir::Statement {
+                            position,
+                            kind: Lowered::AssignIndex {
+                                owner,
+                                index: self.owned_literal(index, key.ty(), guaranteed)?,
+                                value: self.owned_literal(value, item.ty(), guaranteed)?,
+                            },
+                        },
+                        false,
+                    ));
+                }
                 let item = match owner.ty {
                     Type::Fixed(item, _) if binding.mutable => item,
+                    Type::Array(item) if binding.mutable || binding.parameter => item,
                     Type::WritableSlice(item) => item,
                     _ => {
                         return Err(Diagnostic::new(
@@ -291,7 +329,11 @@ impl Checker<'_> {
                     value: self.expect(value, item.ty(), guaranteed)?,
                 }
             }
-            Source::Output { value, newline } => {
+            Source::Output {
+                value,
+                newline,
+                stream,
+            } => {
                 let name = if *newline { "println" } else { "print" };
                 if self.lookup(name).is_some() {
                     return Err(Diagnostic::new(
@@ -316,6 +358,11 @@ impl Checker<'_> {
                         | Type::WritableSlice(_)
                         | Type::SplitPair(..)
                         | Type::SplitResult(..)
+                        | Type::Array(_)
+                        | Type::Dictionary(..)
+                        | Type::DictionaryIter(..)
+                        | Type::Variant
+                        | Type::VariantView
                 ) {
                     return Err(Diagnostic::new(
                         value.position,
@@ -323,6 +370,7 @@ impl Checker<'_> {
                     ));
                 }
                 Lowered::Output {
+                    stream: *stream,
                     value,
                     newline: *newline,
                 }
@@ -367,6 +415,9 @@ impl Checker<'_> {
                 end,
                 body,
             } => {
+                let declared = declared
+                    .map(|ty| self.resolve_type(ty, position))
+                    .transpose()?;
                 let (declared, iterable, end) = if let Some(end) = end {
                     let declared = declared.ok_or_else(|| {
                         Diagnostic::new(
@@ -387,17 +438,30 @@ impl Checker<'_> {
                     )
                 } else {
                     let iterable = self.expression(iterable, None, guaranteed)?;
-                    if let Type::Slice(item) | Type::WritableSlice(item) | Type::Fixed(item, _) =
-                        iterable.ty
-                    {
+                    let element = match iterable.ty {
+                        Type::Slice(item)
+                        | Type::WritableSlice(item)
+                        | Type::Fixed(item, _)
+                        | Type::Array(item)
+                        | Type::Dictionary(item, _)
+                        | Type::DictionaryIter(item, _, true)
+                        | Type::DictionaryIter(_, item, false) => Some(item),
+                        _ => None,
+                    };
+                    if let Some(item) = element {
                         let declared = declared.ok_or_else(|| {
                             Diagnostic::new(
                                 position,
                                 "expected a type annotation for a slice loop binding",
                             )
                         })?;
-                        require_type(position, declared, item.ty())?;
-                        (declared, iterable, None)
+                        let (annotation, actual) = match item {
+                            ir::Atom::String => (Type::Str, Type::Str),
+                            ir::Atom::Variant => (Type::Variant, Type::VariantView),
+                            _ => (item.ty(), item.ty()),
+                        };
+                        require_type(position, declared, annotation)?;
+                        (actual, iterable, None)
                     } else {
                         if declared.is_some_and(|ty| ty != Type::INT) {
                             return Err(Diagnostic::new(
@@ -437,7 +501,7 @@ impl Checker<'_> {
             }
             Source::Throw(value) => {
                 let value = self.expression(value, None, guaranteed)?;
-                if value.ty == Type::Void || value.ty.atom().is_none() {
+                if value.ty == Type::Void || value.ty.atom().is_none() || value.ty.linear() {
                     return Err(Diagnostic::new(
                         value.position,
                         "throw requires a scalar error value",

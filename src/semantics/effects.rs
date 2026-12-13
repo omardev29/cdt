@@ -142,12 +142,28 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
             visit(left, effects, errors);
             visit(right, effects, errors);
         }
+        E::PackVariant(value) => visit(value, effects, errors),
+        E::Collection(owner, _, args) => {
+            visit(owner, effects, errors);
+            for arg in args {
+                visit(arg, effects, errors);
+            }
+        }
+        E::Dictionary(pairs) => {
+            for (key, value) in pairs {
+                visit(key, effects, errors);
+                visit(value, effects, errors);
+            }
+        }
         E::Select { condition, yes, no } => {
             for item in [condition, yes, no] {
                 visit(item, effects, errors);
             }
         }
-        E::Range(arguments) | E::Fixed(arguments) => {
+        E::Range(arguments)
+        | E::Fixed(arguments)
+        | E::Array(arguments)
+        | E::EnumValue(_, _, arguments) => {
             for item in arguments {
                 visit(item, effects, errors);
             }

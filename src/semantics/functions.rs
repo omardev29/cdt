@@ -6,9 +6,10 @@ use crate::{
     syntax::ast,
 };
 
-use super::{Binding, Checker, constants};
+use super::{Binding, Checker, constants, generics};
 
 pub(super) type Overloads<'a> = HashMap<&'a str, Vec<(usize, &'a ast::Function)>>;
+type CandidateScore = (bool, usize, usize, bool);
 
 pub(super) fn register(functions: &[ast::Function]) -> Result<Overloads<'_>, Diagnostic> {
     let mut groups = Overloads::new();
@@ -59,72 +60,88 @@ impl Checker<'_> {
         &mut self,
         functions: &[ast::Function],
     ) -> Result<Vec<ir::Function>, Diagnostic> {
-        let mut lowered = Vec::new();
-        for (id, function) in functions.iter().enumerate() {
-            for parameter in &function.parameters {
-                if let Some(default) = &parameter.default {
-                    self.default_argument(default, parameter.ty)?;
-                }
-            }
-            self.scopes.push(HashMap::new());
-            self.result = function.result;
-            let mut parameters = Vec::new();
-            for parameter in &function.parameters {
-                let symbol = self.symbol(&parameter.name);
-                let ty = if parameter.variadic {
-                    Type::Slice(parameter.ty.atom().unwrap())
-                } else {
-                    parameter.ty
-                };
-                self.bind(
-                    &parameter.name,
-                    Binding {
-                        declared: ty,
-                        mutable: false,
-                        symbol: symbol.clone(),
-                        position: parameter.position,
-                        constant: None,
-                        global: false,
-                        parameter: true,
-                    },
-                    parameter.position,
+        functions
+            .iter()
+            .enumerate()
+            .filter(|(_, function)| function.generics.is_empty())
+            .map(|(id, function)| self.lower_function(function, format!("fn_{id}")))
+            .collect()
+    }
+
+    pub(super) fn lower_function(
+        &mut self,
+        function: &ast::Function,
+        symbol: String,
+    ) -> Result<ir::Function, Diagnostic> {
+        for parameter in &function.parameters {
+            if let Some(default) = &parameter.default {
+                self.default_argument(
+                    default,
+                    self.resolve_type(parameter.ty, parameter.position)?,
                 )?;
-                parameters.push((symbol, ty));
             }
-            let (body, returns) = self.statements(&function.body, true)?;
-            self.scopes.pop();
-            self.ended_bindings.clear();
-            if function.result != Type::Void && !returns {
-                return Err(Diagnostic::new(
-                    function.position,
-                    format!(
-                        "function '{}' can finish without returning {}",
-                        function.name, function.result
-                    ),
-                ));
-            }
-            lowered.push(ir::Function {
-                symbol: format!("fn_{id}"),
-                result: function.result,
-                errors: Vec::new(),
-                position: function.position,
-                parameters,
-                modes: vec![ir::UseMode::Read; function.parameters.len()],
-                return_origin: None,
-                variadic: function
-                    .parameters
-                    .last()
-                    .is_some_and(|param| param.variadic),
-                body,
-            });
         }
-        Ok(lowered)
+        self.scopes.push(HashMap::new());
+        self.result = self.resolve_type(function.result, function.position)?;
+        let mut parameters = Vec::new();
+        for parameter in &function.parameters {
+            let symbol = self.symbol(&parameter.name);
+            let parameter_type = self.resolve_type(parameter.ty, parameter.position)?;
+            let ty = if parameter.variadic {
+                Type::Slice(parameter_type.atom().ok_or_else(|| {
+                    Diagnostic::new(parameter.position, "unsupported variadic element type")
+                })?)
+            } else {
+                parameter_type
+            };
+            self.bind(
+                &parameter.name,
+                Binding {
+                    declared: ty,
+                    mutable: false,
+                    symbol: symbol.clone(),
+                    position: parameter.position,
+                    constant: None,
+                    global: false,
+                    parameter: true,
+                },
+                parameter.position,
+            )?;
+            parameters.push((symbol, ty));
+        }
+        let (body, returns) = self.statements(&function.body, true)?;
+        self.scopes.pop();
+        self.ended_bindings.clear();
+        if function.result != Type::Void && !returns {
+            return Err(Diagnostic::new(
+                function.position,
+                format!(
+                    "function '{}' can finish without returning {}",
+                    function.name, function.result
+                ),
+            ));
+        }
+        Ok(ir::Function {
+            symbol,
+            result: self.result,
+            errors: Vec::new(),
+            position: function.position,
+            parameters,
+            modes: vec![ir::UseMode::Read; function.parameters.len()],
+            return_origin: None,
+            variadic: function
+                .parameters
+                .last()
+                .is_some_and(|param| param.variadic),
+            body,
+        })
     }
 
     pub(super) fn call_function(
         &mut self,
         name: &str,
         arguments: &[ast::Argument],
+        types: &[Type],
         position: Position,
         guaranteed: bool,
         context: Option<Type>,
@@ -134,6 +151,26 @@ impl Checker<'_> {
                 position,
                 format!("binding '{name}' is not callable"),
             ));
+        }
+        if let Some(&(id, variant)) = self.constructors.get(name) {
+            return self.enum_constructor(id, variant, arguments, position, guaranteed);
+        }
+        if name == "Variant" {
+            let [argument] = arguments else {
+                return Err(Diagnostic::new(position, "Variant() takes one payload"));
+            };
+            if argument.name.is_some() {
+                return Err(Diagnostic::new(
+                    position,
+                    "Variant() takes a positional payload",
+                ));
+            }
+            let payload = self.expression(&argument.value, None, guaranteed)?;
+            return if payload.ty == Type::Variant {
+                Ok(payload)
+            } else {
+                Self::pack_variant(payload)
+            };
         }
         if name == "String" {
             let [argument] = arguments else {
@@ -159,16 +196,36 @@ impl Checker<'_> {
             return self.construct(tag, arguments, position, guaranteed, context);
         }
         let Some(overloads) = self.functions.get(name) else {
+            if !types.is_empty() {
+                return Err(Diagnostic::new(
+                    position,
+                    "explicit type arguments require a generic function",
+                ));
+            }
             return self.expand(name, arguments, position, guaranteed, context);
         };
         let mut viable = Vec::new();
         let mut first_failure = None;
         for &(id, function) in overloads {
             let mut trial = self.clone();
-            match trial.candidate(id, function, arguments, position, guaranteed) {
-                Ok((score, value)) => {
-                    viable.push((score, value, trial.next_symbol, function.position))
-                }
+            match trial.candidate(
+                id,
+                function,
+                arguments,
+                CallSite {
+                    types,
+                    position,
+                    guaranteed,
+                    context,
+                },
+            ) {
+                Ok((score, value)) => viable.push((
+                    score,
+                    value,
+                    trial.next_symbol,
+                    function.position,
+                    trial.pending,
+                )),
                 Err(error) if first_failure.is_none() => first_failure = Some(error),
                 Err(_) => {}
             }
@@ -181,8 +238,9 @@ impl Checker<'_> {
                     .with_note(viable[1].3, "equally ranked candidate"),
             );
         }
-        if let Some((_, expression, counter, _)) = viable.into_iter().next() {
+        if let Some((_, expression, counter, _, pending)) = viable.into_iter().next() {
             self.next_symbol = counter;
+            self.pending = pending;
             Ok(expression)
         } else {
             let error = first_failure.unwrap();
@@ -222,9 +280,26 @@ impl Checker<'_> {
         id: usize,
         function: &ast::Function,
         arguments: &[ast::Argument],
-        position: Position,
-        guaranteed: bool,
-    ) -> Result<((bool, usize, usize), Expression), Diagnostic> {
+        site: CallSite<'_>,
+    ) -> Result<(CandidateScore, Expression), Diagnostic> {
+        let CallSite {
+            types,
+            position,
+            guaranteed,
+            context,
+        } = site;
+        let mut inferred = vec![None; function.generics.len()];
+        if !types.is_empty() {
+            if types.len() != inferred.len() {
+                return Err(Diagnostic::new(
+                    position,
+                    "wrong number of explicit type arguments",
+                ));
+            }
+            for (bound, ty) in inferred.iter_mut().zip(types) {
+                *bound = Some(self.resolve_type(*ty, position)?);
+            }
+        }
         let params = &function.parameters;
         let variadic = params.last().filter(|p| p.variadic);
         let count = params.len() - usize::from(variadic.is_some());
@@ -262,9 +337,15 @@ impl Checker<'_> {
             } else {
                 variadic.ok_or_else(|| Diagnostic::new(source.position, "too many arguments"))?
             };
-            let value = self.expect(source, parameter.ty, guaranteed)?;
-            numeric_cost +=
-                usize::from(default_numeric(source).is_some_and(|ty| ty != parameter.ty));
+            let ty = generics::substitute(parameter.ty, &inferred, source.position)?;
+            let value = if generics::contains_parameter(ty) {
+                let actual = self.expression(source, None, guaranteed)?;
+                generics::unify(parameter.ty, actual.ty, &mut inferred, source.position)?;
+                actual
+            } else {
+                self.expect(source, ty, guaranteed)?
+            };
+            numeric_cost += usize::from(default_numeric(source).is_some_and(|ty| ty != value.ty));
             let temporary = self.symbol("argument");
             let saved = Expression::new(
                 source.position,
@@ -278,6 +359,27 @@ impl Checker<'_> {
                 tail.as_mut().unwrap().push(saved);
             }
         }
+        if inferred.iter().any(Option::is_none)
+            && let Some(context) = context
+        {
+            let mut probe = inferred.clone();
+            if generics::unify(function.result, context, &mut probe, position).is_ok() {
+                inferred = probe;
+            }
+        }
+        let types = inferred
+            .iter()
+            .copied()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    position,
+                    "cannot infer all type arguments; use explicit ::[Type] arguments",
+                )
+            })?;
+        generics::validate_requirements(function, &types, position)?;
+        let result = generics::substitute(function.result, &inferred, position)?;
+        let symbol = self.specialization(id, types);
         let mut defaults = 0;
         let fixed = fixed
             .into_iter()
@@ -290,16 +392,24 @@ impl Checker<'_> {
                 let source = parameter.default.as_ref().ok_or_else(|| {
                     Diagnostic::new(position, format!("missing argument '{}'", parameter.name))
                 })?;
-                self.default_argument(source, parameter.ty)
+                self.default_argument(
+                    source,
+                    generics::substitute(parameter.ty, &inferred, source.position)?,
+                )
             })
             .collect::<Result<_, _>>()?;
         Ok((
-            (variadic.is_some(), defaults, numeric_cost),
+            (
+                variadic.is_some(),
+                defaults,
+                numeric_cost,
+                !function.generics.is_empty(),
+            ),
             Expression::new(
                 position,
-                function.result,
+                result,
                 ExpressionKind::Call {
-                    symbol: format!("fn_{id}"),
+                    symbol,
                     evaluated,
                     fixed,
                     variadic: tail,
@@ -317,4 +427,11 @@ fn default_numeric(expression: &ast::Expression) -> Option<Type> {
         Unary(Operator::Add | Operator::Subtract, value) => default_numeric(value),
         _ => None,
     }
+}
+
+struct CallSite<'a> {
+    types: &'a [Type],
+    position: Position,
+    guaranteed: bool,
+    context: Option<Type>,
 }

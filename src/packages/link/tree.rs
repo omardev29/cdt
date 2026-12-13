@@ -190,7 +190,18 @@ fn block(
                         | Pattern::Tag(_, Some(ast::PatternPayload::Pair(bindings))) => {
                             inner.extend(bindings.iter().map(|binding| binding.name.clone()));
                         }
+                        Pattern::Enum(_, bindings) => {
+                            inner.extend(
+                                bindings
+                                    .iter()
+                                    .flatten()
+                                    .map(|binding| binding.name.clone()),
+                            );
+                        }
                         _ => {}
+                    }
+                    if let Pattern::Enum(name, _) = &mut arm.pattern {
+                        visit(name, arm.position, &symbols, &locals, true)?;
                     }
                     if let Some(guard) = &mut arm.guard {
                         expression(guard, &symbols, &inner, visit)?;
@@ -213,7 +224,7 @@ fn expression(
 ) -> Result<(), Diagnostic> {
     match &mut value.kind {
         E::Name(name) => visit(name, value.position, symbols, locals, false)?,
-        E::Call(name, arguments) => {
+        E::Call(name, arguments, _) => {
             visit(name, value.position, symbols, locals, true)?;
             for item in arguments {
                 expression(&mut item.value, symbols, locals, visit)?;
@@ -233,6 +244,18 @@ fn expression(
         | E::TextAppend(left, right) => {
             expression(left, symbols, locals, visit)?;
             expression(right, symbols, locals, visit)?;
+        }
+        E::Collection(owner, _, args) => {
+            expression(owner, symbols, locals, visit)?;
+            for arg in args {
+                expression(arg, symbols, locals, visit)?;
+            }
+        }
+        E::Dictionary(pairs) => {
+            for (key, value) in pairs {
+                expression(key, symbols, locals, visit)?;
+                expression(value, symbols, locals, visit)?;
+            }
         }
         E::Select { condition, yes, no } => {
             for item in [condition, yes, no] {

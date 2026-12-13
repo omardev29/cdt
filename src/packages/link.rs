@@ -38,6 +38,7 @@ pub(super) fn combine(mut modules: Vec<Module>) -> Result<ast::Program, Diagnost
     for module in modules.into_iter().rev() {
         combined.globals.extend(module.program.globals);
         combined.functions.extend(module.program.functions);
+        combined.enums.extend(module.program.enums);
         combined.macros.extend(module.program.macros);
     }
     combined.globals.extend(entry_globals);
@@ -57,6 +58,16 @@ fn build_surfaces(modules: &mut [Module]) -> Result<Vec<Surface>, Diagnostic> {
     let mut surfaces = Vec::new();
     for (index, module) in modules.iter_mut().enumerate() {
         let mut surface = Surface::default();
+        for enumeration in &module.program.enums {
+            for (variant, (name, _)) in enumeration.variants.iter().enumerate() {
+                let qualified = format!("{}.{name}", enumeration.name);
+                let symbol = enumeration.constructor(variant);
+                surface.internal.insert(qualified.clone(), symbol.clone());
+                if enumeration.exported {
+                    surface.public.insert(qualified, symbol);
+                }
+            }
+        }
         for statement in &module.program.globals {
             if let StatementKind::Bind { name, .. } = &statement.kind {
                 surface

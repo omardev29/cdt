@@ -80,3 +80,16 @@ Fixed arrays with scalar elements support checked indices, borrowed views,
 and `split_at(cut)`. Matching the two slices lets each side be used
 independently. A writable parent resumes use after its reborrow ends.
 The ownership checks run before Rust export.
+
+## Generic functions and collections
+
+Version 0.7 specializes generic functions with inferred or explicit
+`f::[Type](value)` arguments. The initial requirements are `Numeric`,
+`Integral`, and `Equatable`. `Array[T]` adds dynamic contiguous storage.
+`Dictionary[K, V]` retains insertion order and supports borrowed `str`
+queries for owned `String` keys. Enums have nominal identities and scalar
+payloads. `Variant` accepts owned values and static payloads and uses typed
+patterns for checked extraction. Embedded non-static borrows are diagnosed.
+
+`println(stderr, value)` and `print(stderr, value)` select standard error.
+`stdout` explicitly selects the default stream.

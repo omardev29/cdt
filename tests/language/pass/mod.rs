@@ -258,3 +258,17 @@ mod functions;
 mod packages;
 
 mod ownership;
+
+#[test]
+fn routes_console_output_to_the_selected_stream() {
+    let n = Inputs::new("console_streams").next(1, 100);
+    let source = format!(
+        "print(stderr, \"value=\"); println(stderr, {n}); println(stdout, {n}); print({n})\n"
+    );
+    let output = Case::new(&source).build_and_run(true);
+    assert!(output.status.success());
+    assert_eq!(output.stdout, format!("{n}\n{n}").as_bytes());
+    assert_eq!(output.stderr, format!("value={n}\n").as_bytes());
+}
+
+mod collections;

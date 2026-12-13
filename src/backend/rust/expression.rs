@@ -25,6 +25,28 @@ impl Emitter {
             }
             ExpressionKind::TextView(value) => format!("({}).as_str()", self.expression(value)),
             ExpressionKind::ArrayView(value) => format!("(&({})[..])", self.expression(value)),
+            ExpressionKind::Array(items) => {
+                let items = items
+                    .iter()
+                    .map(|item| self.expression(item))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("vec![{items}]")
+            }
+            ExpressionKind::EnumValue(id, variant, fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|field| self.expression(field))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("CdtEnum{id}::V{variant}({fields})")
+            }
+            ExpressionKind::Dictionary(pairs) => self.dictionary(pairs),
+            ExpressionKind::Collection(owner, op, args) => self.collection(owner, *op, args),
+            ExpressionKind::PackVariant(value) => format!(
+                "(Box::new({}) as Box<dyn std::any::Any>)",
+                self.expression(value)
+            ),
             ExpressionKind::Fixed(items) => {
                 let items = items
                     .iter()
@@ -69,8 +91,8 @@ impl Emitter {
                         self.function_modes[symbol][parameter]
                     });
                     let prefix = match (value.ty, mode) {
-                        (Type::String, UseMode::Read) => "&",
-                        (Type::String, UseMode::Modify) => "&mut ",
+                        (ty, UseMode::Read) if ty.owned() => "&",
+                        (ty, UseMode::Modify) if ty.owned() => "&mut ",
                         _ => "",
                     };
                     expression.push_str(&format!(
@@ -122,18 +144,18 @@ impl Emitter {
                 format!("({value}).{member}()")
             }
             ExpressionKind::RangeIndex(value, index) => {
-                let slice = matches!(
+                if matches!(
                     value.ty,
-                    Type::Slice(_) | Type::WritableSlice(_) | Type::Fixed(..)
-                );
+                    Type::Dictionary(..)
+                        | Type::Array(_)
+                        | Type::Fixed(..)
+                        | Type::Slice(_)
+                        | Type::WritableSlice(_)
+                ) {
+                    return self.collection_index(value, index, expression.ty);
+                }
                 let value = self.expression(value);
                 let index = self.expression(index);
-                if slice {
-                    self.fatal = true;
-                    return format!(
-                        "*({value}).get(usize::try_from({index}).unwrap_or(usize::MAX)).unwrap_or_else(|| cdt_fatal(\"slice index is out of bounds\"))"
-                    );
-                }
                 self.checked(&value, "get", &index, "range index is out of bounds")
             }
             ExpressionKind::RangeSlice(value, bounds) => {
@@ -230,6 +252,12 @@ impl Emitter {
     fn binary(&mut self, left: &Expression, operator: Operator, right: &Expression) -> String {
         use Operator::*;
         let number = left.ty.number();
+        if matches!(operator, In | NotIn) && matches!(right.ty, Type::Dictionary(..)) {
+            let key = self.collection_key(left);
+            let right = self.expression(right);
+            let negate = if operator == NotIn { "!" } else { "" };
+            return format!("{{ let cdt_key = {key}; {negate}({right}).contains(cdt_key) }}");
+        }
         let right_number = right.ty.number();
         let left = self.expression(left);
         let right = self.expression(right);

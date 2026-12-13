@@ -10,6 +10,7 @@ pub enum Kind {
     Float(String),
     Text(String),
     Func,
+    Enum,
     Import,
     Export,
     Using,
@@ -41,8 +42,11 @@ pub enum Kind {
     RightParen,
     LeftBracket,
     RightBracket,
+    LeftBrace,
+    RightBrace,
     Dot,
     Colon,
+    DoubleColon,
     Semicolon,
     Assign,
     Compound(Operator),
@@ -83,8 +87,8 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
         let continued = parentheses != 0;
         for token in &line_tokens {
             match token.kind {
-                Kind::LeftParen | Kind::LeftBracket => parentheses += 1,
-                Kind::RightParen | Kind::RightBracket => {
+                Kind::LeftParen | Kind::LeftBracket | Kind::LeftBrace => parentheses += 1,
+                Kind::RightParen | Kind::RightBracket | Kind::RightBrace => {
                     parentheses = parentheses.saturating_sub(1)
                 }
                 _ => {}
@@ -251,6 +255,7 @@ fn identifier_byte(byte: u8) -> bool {
 fn identifier(text: &str) -> Kind {
     match text {
         "func" => Kind::Func,
+        "enum" => Kind::Enum,
         "import" => Kind::Import,
         "export" => Kind::Export,
         "using" => Kind::Using,
@@ -282,8 +287,8 @@ fn identifier(text: &str) -> Kind {
         "xor" => Kind::Operator(Operator::Xor),
         "xnor" => Kind::Operator(Operator::Xnor),
         "not" => Kind::Operator(Operator::Not),
-        "class" | "abstract" | "extends" | "override" | "private" | "public" | "enum" | "self"
-        | "super" | "null" => Kind::Reserved,
+        "class" | "abstract" | "extends" | "override" | "private" | "public" | "self" | "super"
+        | "null" => Kind::Reserved,
         _ => Kind::Identifier(text.to_owned()),
     }
 }
@@ -404,6 +409,7 @@ fn punctuation(text: &str) -> Option<(Kind, usize)> {
     }
     let pair = match text.as_bytes().get(..2) {
         Some(b"->") => Some(Kind::Arrow),
+        Some(b"::") => Some(Kind::DoubleColon),
         Some(b"==") => Some(Kind::Operator(Operator::Equal)),
         Some(b"!=") => Some(Kind::Operator(Operator::NotEqual)),
         Some(b"<=") => Some(Kind::Operator(Operator::LessEqual)),
@@ -422,6 +428,8 @@ fn punctuation(text: &str) -> Option<(Kind, usize)> {
         b')' => Kind::RightParen,
         b'[' => Kind::LeftBracket,
         b']' => Kind::RightBracket,
+        b'{' => Kind::LeftBrace,
+        b'}' => Kind::RightBrace,
         b'.' => Kind::Dot,
         b':' => Kind::Colon,
         b';' => Kind::Semicolon,

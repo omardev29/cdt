@@ -103,6 +103,9 @@ impl Parser {
         }
         let position = self.peek().position;
         let name = self.name()?;
+        if self.peek().kind == Kind::Dot {
+            return self.enum_pattern(name);
+        }
         if name == "_" {
             return Ok(Pattern::Wildcard);
         }

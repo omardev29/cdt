@@ -22,7 +22,7 @@ for suite in unit cli language rust_output std; do
     command=(cargo test --frozen --release)
     case "$suite" in
         unit) command+=(--bin cdt) ;;
-        std) command+=(--manifest-path vendor/cdelta-std/Cargo.toml) ;;
+        std) command+=(--manifest-path vendor/cdelta-std/Cargo.toml --target-dir target/std-tests) ;;
         *) command+=(--test "$suite") ;;
     esac
 

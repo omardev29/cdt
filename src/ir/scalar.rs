@@ -127,6 +127,13 @@ pub enum Type {
     ConversionError,
     Error,
     Slice(Atom),
+    Array(Atom),
+    Dictionary(Atom, Atom),
+    DictionaryIter(Atom, Atom, bool),
+    Variant,
+    VariantView,
+    Enum(usize),
+    Generic(usize),
     Fixed(Atom, usize),
     WritableSlice(Atom),
     SplitPair(Atom, bool),
@@ -160,6 +167,12 @@ impl fmt::Display for Type {
             Self::ConversionError => out.write_str("ConversionError"),
             Self::Error => out.write_str("caught error"),
             Self::Slice(item) => write!(out, "Slice[{item}]"),
+            Self::Array(item) => write!(out, "Array[{item}]"),
+            Self::Dictionary(key, item) => write!(out, "Dictionary[{key}, {item}]"),
+            Self::DictionaryIter(..) => out.write_str("dictionary iterator"),
+            Self::Variant | Self::VariantView => out.write_str("Variant"),
+            Self::Enum(id) => write!(out, "enum at declaration {id}"),
+            Self::Generic(id) => write!(out, "type parameter #{id}"),
             Self::Fixed(item, size) => write!(out, "[{item}; {size}]"),
             Self::WritableSlice(item) => write!(out, "Slice[{item}]"),
             Self::SplitPair(item, _) => write!(out, "(Slice[{item}], Slice[{item}])"),
@@ -225,6 +238,10 @@ impl Operator {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Atom {
+    Enum(usize),
+    Generic(usize),
+    String,
+    Variant,
     BoundsError,
     ConversionError,
     Number(Number),
@@ -240,6 +257,10 @@ impl Atom {
             Self::Number(number) => Type::Number(number),
             Self::ConversionError => Type::ConversionError,
             Self::BoundsError => Type::BoundsError,
+            Self::Enum(id) => Type::Enum(id),
+            Self::Generic(id) => Type::Generic(id),
+            Self::String => Type::String,
+            Self::Variant => Type::Variant,
             Self::Bool => Type::Bool,
             Self::Str => Type::Str,
             Self::Range => Type::Range,
@@ -260,11 +281,62 @@ impl Type {
             Self::Number(number) => Atom::Number(number),
             Self::ConversionError => Atom::ConversionError,
             Self::BoundsError => Atom::BoundsError,
+            Self::Enum(id) => Atom::Enum(id),
+            Self::Generic(id) => Atom::Generic(id),
+            Self::String => Atom::String,
+            Self::Variant => Atom::Variant,
             Self::Bool => Atom::Bool,
             Self::Str => Atom::Str,
             Self::Range => Atom::Range,
             Self::Void => Atom::Void,
             _ => return None,
         })
+    }
+}
+
+impl Type {
+    pub fn owned(self) -> bool {
+        matches!(
+            self,
+            Self::String | Self::Variant | Self::Array(_) | Self::Dictionary(..)
+        )
+    }
+
+    pub fn linear(self) -> bool {
+        self.owned()
+            || match self {
+                Self::Option(item) => item.ty().owned(),
+                Self::Result(ok, err) => ok.ty().owned() || err.ty().owned(),
+                _ => false,
+            }
+    }
+
+    pub fn equatable(self) -> bool {
+        match self {
+            Self::Variant
+            | Self::VariantView
+            | Self::DictionaryIter(..)
+            | Self::Error
+            | Self::Void
+            | Self::Conversion(_) => false,
+            Self::Array(item)
+            | Self::Fixed(item, _)
+            | Self::Slice(item)
+            | Self::WritableSlice(item)
+            | Self::Option(item) => item.ty().equatable(),
+            Self::Dictionary(key, item) | Self::Result(key, item) => {
+                key.ty().equatable() && item.ty().equatable()
+            }
+            _ => true,
+        }
+    }
+}
+
+impl Atom {
+    pub fn key(self) -> bool {
+        matches!(
+            self,
+            Self::Bool | Self::String | Self::Enum(_) | Self::Generic(_)
+        ) || matches!(self, Self::Number(number) if !number.floating())
     }
 }

@@ -97,6 +97,11 @@ impl<'a> Evaluator<'a> {
             | Kind::ArrayView(..)
             | Kind::Split(..)
             | Kind::Fixed(..)
+            | Kind::Array(..)
+            | Kind::EnumValue(..)
+            | Kind::Dictionary(..)
+            | Kind::Collection(..)
+            | Kind::PackVariant(..)
             | Kind::TextAppend(..)
             | Kind::Construct(..) => return None,
         };

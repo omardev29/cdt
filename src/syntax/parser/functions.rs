@@ -18,12 +18,28 @@ impl Parser {
             using: Vec::new(),
             exported_values: Default::default(),
             functions: Vec::new(),
+            enums: Vec::new(),
             macros: Vec::new(),
             body: Vec::new(),
         };
         let mut main = false;
         while self.peek().kind != Kind::End {
             let exported = self.take_if(&Kind::Export);
+            if self.peek().kind == Kind::Enum {
+                let enumeration = self.enumeration(exported)?;
+                if program
+                    .enums
+                    .iter()
+                    .any(|previous| previous.name == enumeration.name)
+                {
+                    return Err(Diagnostic::new(
+                        enumeration.position,
+                        "duplicate enum declaration",
+                    ));
+                }
+                program.enums.push(enumeration);
+                continue;
+            }
             if !exported && self.take_if(&Kind::Import) {
                 program.imports.push(self.import()?);
                 continue;
@@ -54,6 +70,7 @@ impl Parser {
                         || module
                         || main
                         || !function.parameters.is_empty()
+                        || !function.generics.is_empty()
                         || !matches!(function.result, Type::Void | Type::INT)
                     {
                         return Err(Diagnostic::new(
@@ -118,6 +135,7 @@ impl Parser {
     fn function(&mut self, exported: bool) -> Result<Function, Diagnostic> {
         let position = self.tokens.next().unwrap().position;
         let name = self.name()?;
+        let generics = self.generic_parameters()?;
         self.expect(Kind::LeftParen, "expected '(' after function name")?;
         let mut parameters = Vec::new();
         let mut optional = false;
@@ -172,7 +190,9 @@ impl Parser {
         self.expect(Kind::Arrow, "expected '->' before the return type")?;
         let result = self.type_name()?;
         let body = self.block()?;
+        self.type_variables.clear();
         Ok(Function {
+            generics,
             exported,
             aliases: Vec::new(),
             name,
