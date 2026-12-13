@@ -1,6 +1,6 @@
 use crate::{
     diagnostics::{Diagnostic, Position},
-    ir::{RangeMember, RangeSearch},
+    ir::RangeSearch,
 };
 
 use super::{Expression, ExpressionKind, Kind, Parser};
@@ -10,6 +10,12 @@ impl Parser {
         let position = self.peek().position;
         let name = self.name()?;
         let receiver = Box::new(receiver);
+        if self.peek().kind != Kind::LeftParen {
+            return Ok(Expression {
+                position,
+                kind: ExpressionKind::Member(receiver, name, None),
+            });
+        }
         if crate::ir::Native::from_method(&name).is_some() {
             self.expect(Kind::LeftParen, "expected '(' after method name")?;
             let mut arguments = vec![crate::syntax::ast::Argument {
@@ -61,9 +67,6 @@ impl Parser {
                 self.expect(Kind::RightParen, "expected ')' after append argument")?;
                 ExpressionKind::TextAppend(receiver, text)
             }
-            "start" => ExpressionKind::RangeMember(receiver, RangeMember::Start),
-            "stop" => ExpressionKind::RangeMember(receiver, RangeMember::Stop),
-            "step" => ExpressionKind::RangeMember(receiver, RangeMember::Step),
             "count" | "index" => {
                 let method = if name == "count" {
                     RangeSearch::Count

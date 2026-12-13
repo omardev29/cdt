@@ -308,6 +308,22 @@ impl Checker<'_> {
                 )
             }
             Syntax::RangeSearch(value, method, argument) => {
+                if self.class_receiver(value) {
+                    let name = match method {
+                        crate::ir::RangeSearch::Count => "count",
+                        crate::ir::RangeSearch::Index => "index",
+                    };
+                    return self.class_member(
+                        value,
+                        name,
+                        Some(&[crate::syntax::ast::Argument {
+                            name: None,
+                            value: *argument.clone(),
+                        }]),
+                        position,
+                        guaranteed,
+                    );
+                }
                 let value = self.expect(value, Type::Range, guaranteed)?;
                 let argument = self.expect(argument, Type::INT, guaranteed)?;
                 Expression::new(

@@ -96,6 +96,21 @@ impl Checker<'_> {
         guaranteed: bool,
         base: Option<usize>,
     ) -> Result<Expression, Diagnostic> {
+        if receiver.ty == Type::Range && args.is_none() {
+            let member = match name {
+                "start" => Some(crate::ir::RangeMember::Start),
+                "stop" => Some(crate::ir::RangeMember::Stop),
+                "step" => Some(crate::ir::RangeMember::Step),
+                _ => None,
+            };
+            if let Some(member) = member {
+                return Ok(Expression::new(
+                    at,
+                    Type::INT,
+                    E::RangeMember(Box::new(receiver), member),
+                ));
+            }
+        }
         let receiver = self.dereference(receiver, at)?;
         let Type::Class(id) = receiver.ty else {
             if let Type::ClassRef(base, true, false) = receiver.ty {
