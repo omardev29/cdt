@@ -67,6 +67,8 @@ pub fn cargo_project(path: &Path) -> Output {
     Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(path)
         .args(["run", "--quiet", "--frozen", "--release"])
+        .arg("--target-dir")
+        .arg(path.join("target"))
         .output()
         .unwrap()
 }
