@@ -16,6 +16,10 @@ impl<K: Eq + Hash + Clone, V> Dictionary<K, V> {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+
     pub fn len(&self) -> usize {
         self.index.len()
     }

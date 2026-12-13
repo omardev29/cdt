@@ -10,6 +10,18 @@ impl Parser {
         let position = self.peek().position;
         let name = self.name()?;
         let receiver = Box::new(receiver);
+        if crate::ir::Native::from_method(&name).is_some() {
+            self.expect(Kind::LeftParen, "expected '(' after method name")?;
+            let mut arguments = vec![crate::syntax::ast::Argument {
+                name: None,
+                value: *receiver,
+            }];
+            arguments.extend(self.call_arguments()?);
+            return Ok(Expression {
+                position,
+                kind: ExpressionKind::Call(format!("#method_{name}"), arguments, Vec::new()),
+            });
+        }
         if let Some(operation) = crate::ir::CollectionOp::from_name(&name) {
             self.expect(Kind::LeftParen, "expected '(' after collection method")?;
             let arguments = self

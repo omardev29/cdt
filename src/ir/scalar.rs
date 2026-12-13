@@ -117,6 +117,11 @@ impl fmt::Display for Number {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Type {
+    StdError(crate::ir::StdError),
+    File,
+    Path,
+    Rng,
+    TextSplit,
     Number(Number),
     Bool,
     Str,
@@ -163,6 +168,11 @@ impl fmt::Display for Type {
             Self::Str => out.write_str("str"),
             Self::String => out.write_str("String"),
             Self::Range => out.write_str("Range"),
+            Self::StdError(error) => error.fmt(out),
+            Self::File => out.write_str("File"),
+            Self::Path => out.write_str("Path"),
+            Self::Rng => out.write_str("Rng"),
+            Self::TextSplit => out.write_str("text split iterator"),
             Self::Void => out.write_str("void"),
             Self::Conversion(number) => write!(out, "Result[{number}, ConversionError]"),
             Self::ConversionError => out.write_str("ConversionError"),
@@ -241,6 +251,11 @@ impl Operator {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Atom {
+    StdError(crate::ir::StdError),
+    File,
+    Path,
+    Rng,
+    Bytes,
     Enum(usize),
     Generic(usize),
     String,
@@ -267,6 +282,11 @@ impl Atom {
             Self::Bool => Type::Bool,
             Self::Str => Type::Str,
             Self::Range => Type::Range,
+            Self::StdError(error) => Type::StdError(error),
+            Self::File => Type::File,
+            Self::Path => Type::Path,
+            Self::Rng => Type::Rng,
+            Self::Bytes => Type::Array(Self::Number(Number::U8)),
             Self::Void => Type::Void,
         }
     }
@@ -291,6 +311,11 @@ impl Type {
             Self::Bool => Atom::Bool,
             Self::Str => Atom::Str,
             Self::Range => Atom::Range,
+            Self::StdError(error) => Atom::StdError(error),
+            Self::File => Atom::File,
+            Self::Path => Atom::Path,
+            Self::Rng => Atom::Rng,
+            Self::Array(Atom::Number(Number::U8)) => Atom::Bytes,
             Self::Void => Atom::Void,
             _ => return None,
         })
@@ -301,12 +326,19 @@ impl Type {
     pub fn owned(self) -> bool {
         matches!(
             self,
-            Self::String | Self::Variant | Self::Array(_) | Self::Dictionary(..)
+            Self::String
+                | Self::Variant
+                | Self::Array(_)
+                | Self::Dictionary(..)
+                | Self::File
+                | Self::Path
+                | Self::Rng
         )
     }
 
     pub fn linear(self) -> bool {
         self.owned()
+            || self == Self::TextSplit
             || match self {
                 Self::Option(item) => item.ty().owned(),
                 Self::Result(ok, err) => ok.ty().owned() || err.ty().owned(),
@@ -321,6 +353,9 @@ impl Type {
             | Self::DictionaryIter(..)
             | Self::DictionaryItems(..)
             | Self::Error
+            | Self::File
+            | Self::Rng
+            | Self::TextSplit
             | Self::Void
             | Self::Conversion(_) => false,
             Self::Array(item)

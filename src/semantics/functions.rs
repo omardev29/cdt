@@ -152,6 +152,17 @@ impl Checker<'_> {
                 format!("binding '{name}' is not callable"),
             ));
         }
+        if let Some(op) = ir::Native::lookup(name)
+            && !self.functions.contains_key(name)
+        {
+            if !types.is_empty() {
+                return Err(Diagnostic::new(
+                    position,
+                    "standard library functions use their documented signatures",
+                ));
+            }
+            return self.library_call(op, arguments, position, guaranteed, context);
+        }
         if let Some(&(id, variant)) = self.constructors.get(name) {
             return self.enum_constructor(id, variant, arguments, position, guaranteed);
         }

@@ -6,6 +6,7 @@ mod expression;
 mod flow;
 mod functions;
 mod generics;
+mod library;
 mod ownership;
 
 use std::collections::HashMap;
@@ -286,53 +287,6 @@ impl Checker<'_> {
                 value,
                 compound,
             } => self.assign_index(owner, index, value, *compound, guaranteed)?,
-            Source::Output {
-                value,
-                newline,
-                stream,
-            } => {
-                let name = if *newline { "println" } else { "print" };
-                if self.lookup(name).is_some() {
-                    return Err(Diagnostic::new(
-                        position,
-                        format!("binding '{name}' is not callable"),
-                    ));
-                }
-                let value = self.expression(value, None, guaranteed)?;
-                if matches!(value.ty, Type::Conversion(_)) {
-                    return Err(Diagnostic::new(
-                        position,
-                        "use '?' to print the value of a checked conversion",
-                    ));
-                }
-                if matches!(
-                    value.ty,
-                    Type::Void
-                        | Type::Option(_)
-                        | Type::Result(..)
-                        | Type::Slice(_)
-                        | Type::Fixed(..)
-                        | Type::WritableSlice(_)
-                        | Type::SplitPair(..)
-                        | Type::SplitResult(..)
-                        | Type::Array(_)
-                        | Type::Dictionary(..)
-                        | Type::DictionaryIter(..)
-                        | Type::DictionaryItems(..)
-                        | Type::Variant
-                        | Type::VariantView
-                ) {
-                    return Err(Diagnostic::new(
-                        value.position,
-                        format!("{} has no console representation", value.ty),
-                    ));
-                }
-                Lowered::Output {
-                    stream: *stream,
-                    value,
-                    newline: *newline,
-                }
-            }
             Source::Discard(value) => Lowered::Discard(self.expression(value, None, guaranteed)?),
             Source::If { arms, alternative } => {
                 let mut all_return = true;
@@ -445,6 +399,7 @@ impl Checker<'_> {
                         | Type::Dictionary(item, _)
                         | Type::DictionaryIter(item, _, true)
                         | Type::DictionaryIter(_, item, false) => Some(item),
+                        Type::TextSplit => Some(ir::Atom::Str),
                         _ => None,
                     };
                     if let Some(item) = element {

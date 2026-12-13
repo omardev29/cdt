@@ -216,7 +216,6 @@ struct Scanner {
 
 impl Scanner {
     fn scan(&mut self, text: &str, line: usize, active: bool) -> Result<(), Diagnostic> {
-        let mut quote = None;
         let mut chars = text.char_indices().peekable();
         while let Some((index, character)) = chars.next() {
             let next = chars.peek().map(|(_, ch)| *ch);
@@ -224,14 +223,6 @@ impl Scanner {
                 if character == '*' && next == Some('/') {
                     self.comment = None;
                     chars.next();
-                }
-            } else if quote.is_some() {
-                match character {
-                    '\\' => {
-                        chars.next();
-                    }
-                    '"' => quote = None,
-                    _ => {}
                 }
             } else {
                 match (character, next) {
@@ -244,10 +235,15 @@ impl Scanner {
                         chars.next();
                     }
                     ('"', _) => {
-                        quote = Some(Position {
+                        let position = Position {
                             line,
                             column: index + 1,
-                        })
+                        };
+                        let end =
+                            index + crate::syntax::lexer::quoted_width(&text[index..], position)?;
+                        while chars.peek().is_some_and(|(next, _)| *next < end) {
+                            chars.next();
+                        }
                     }
                     ('(' | '[' | '{', _) if active => self.parentheses += 1,
                     (')' | ']' | '}', _) if active => {
@@ -256,9 +252,6 @@ impl Scanner {
                     _ => {}
                 }
             }
-        }
-        if let Some(position) = quote {
-            return Err(Diagnostic::new(position, "unterminated string"));
         }
         Ok(())
     }

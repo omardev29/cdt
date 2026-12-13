@@ -142,6 +142,7 @@ pub(super) fn borrowed(ty: Type) -> bool {
             | Type::VariantView
             | Type::DictionaryIter(..)
             | Type::DictionaryItems(..)
+            | Type::TextSplit
             | Type::Slice(_)
             | Type::WritableSlice(_)
             | Type::SplitPair(..)

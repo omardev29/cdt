@@ -44,7 +44,6 @@ fn check_block(
             }
             S::Assign { value, .. }
             | S::Return(Some(value))
-            | S::Output { value, .. }
             | S::Discard(value)
             | S::Throw(value) => {
                 check_expression(value, &locals, bounds)?;
@@ -214,7 +213,7 @@ fn check_expression(
             }
             None
         }
-        E::Range(args) | E::Fixed(args) => {
+        E::Range(args) | E::Fixed(args) | E::Interpolate(args) => {
             for arg in args {
                 check(arg)?;
             }

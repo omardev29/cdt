@@ -38,6 +38,11 @@ dependencies = [
 "#;
 
 pub fn write(root: &Path, rust: &Emission, optimization: &str) -> io::Result<()> {
+    let lto = if matches!(optimization, "s" | "z") {
+        "fat"
+    } else {
+        "thin"
+    };
     let optimization = match optimization {
         "s" => "\"s\"",
         "z" => "\"z\"",
@@ -50,7 +55,7 @@ pub fn write(root: &Path, rust: &Emission, optimization: &str) -> io::Result<()>
     fs::write(
         root.join("Cargo.toml"),
         format!(
-            "{MANIFEST}\n[profile.dev]\nopt-level = {optimization}\n\n[profile.release]\nopt-level = {optimization}\n"
+            "{MANIFEST}\n[profile.dev]\nopt-level = {optimization}\n\n[profile.release]\nopt-level = {optimization}\nlto = \"{lto}\"\ncodegen-units = 1\nstrip = \"symbols\"\npanic = \"abort\"\n"
         ),
     )?;
     stdlib::write_into(&root.join("cdelta-std"))

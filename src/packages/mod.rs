@@ -73,9 +73,13 @@ struct Module {
 }
 
 struct ResolvedImport {
-    package: usize,
-    module: usize,
+    target: ImportTarget,
     member: Option<String>,
+}
+
+enum ImportTarget {
+    Source { package: usize, module: usize },
+    Standard,
 }
 
 struct Resolver<'a> {
@@ -196,13 +200,22 @@ impl Resolver<'_> {
         });
         let mut imports = Vec::new();
         for (parts, position) in requested {
+            if parts[0] == "std" {
+                imports.push(ResolvedImport {
+                    target: ImportTarget::Standard,
+                    member: None,
+                });
+                continue;
+            }
             let (origin, path, member) = self
                 .resolve_path(package, &parts)
                 .map_err(|message| self.sources.render(&[Diagnostic::new(position, message)]))?;
             let module = self.module(origin, path, false)?;
             imports.push(ResolvedImport {
-                package: origin,
-                module,
+                target: ImportTarget::Source {
+                    package: origin,
+                    module,
+                },
                 member,
             });
         }

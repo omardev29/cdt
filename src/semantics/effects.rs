@@ -52,7 +52,6 @@ fn block(body: &[Statement], effects: &HashMap<String, Errors>) -> Errors {
             S::Return(Some(value))
             | S::Bind { value, .. }
             | S::Assign { value, .. }
-            | S::Output { value, .. }
             | S::Discard(value) => visit(value, effects, &mut errors),
             S::AssignIndex {
                 owner,
@@ -142,6 +141,11 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
         } => {
             visit(left, effects, errors);
             visit(right, effects, errors);
+        }
+        E::Native(_, args, _) | E::Interpolate(args) => {
+            for arg in args {
+                visit(arg, effects, errors);
+            }
         }
         E::PackVariant(value) => visit(value, effects, errors),
         E::Collection(owner, _, args) => {

@@ -676,3 +676,31 @@ Lean integration is experimental. A pinned extractor such as Aeneas can be evalu
 
 - [Kani documentation](https://model-checking.github.io/kani/)
 - [Aeneas](https://github.com/AeneasVerif/aeneas)
+
+## Portable library surface in cdt 0.8
+
+The standard modules `std.console`, `std.text`, `std.math`, `std.fs`,
+`std.time`, and `std.random` export their corresponding operations.
+The portable entry points also have unqualified names in the prelude.
+
+- `input(prompt, Type)` supports integers, floats, `bool`, and owned `String`.
+  It drops the line terminator from text input. Numeric input and parsing reject non-finite floating values.
+- `starts_with(text, prefix)` and `ends_with(text, suffix)` compare UTF-8 text.
+  `find(text, part)` returns `Option[int]` with the first UTF-8 **byte offset**.
+  An empty needle has offset zero. `split(text, separator)` yields borrowed UTF-8 segments.
+- `Path.new(text)` constructs a native path from UTF-8. File functions accept a
+  `Path`, `str`, or `String`. `exists(path)` returns `Result[bool, FileError]`.
+  Absence returns `Ok(false)`. A failed lookup such as a permissions error returns `Err`.
+- `open(path, mode)` accepts `"r"`, `"w"`, `"a"`, and `"r+"`.
+  An open `File` owns its handle. `file.read(limit)` returns up to `limit`
+  bytes, with an empty array at end of file. `file.write(bytes)` writes the
+  full buffer or reports an error, and returns the byte count on success.
+- `abs`, `min`, `max`, and `clamp` preserve the numeric type.
+  `sqrt`, `round`, and `trunc` operate on floats. Integer `checked_add`,
+  `checked_mul`, and `checked_div` return `Result[T, MathError]`.
+- `monotonic_now()` returns process-relative nanoseconds as `int`.
+  `wall_now()` returns signed Unix nanoseconds as `int`.
+- `Rng.seeded(seed: u64)` uses SplitMix64. Its `.random` and
+  `.try_random` methods follow the same interval and error rules as the
+  prelude functions, with independent state. Prelude randomness initializes
+  its state lazily from the operating system.

@@ -35,7 +35,7 @@ fn resolve(
     if !locals.contains(name) {
         if let Some(resolved) = symbols.get(name) {
             *name = resolved.clone();
-        } else if name.contains('.') {
+        } else if name.contains('.') && crate::ir::Native::lookup(name).is_none() {
             return Err(Diagnostic::new(
                 position,
                 format!("qualified symbol '{name}' is not visible"),
@@ -138,10 +138,7 @@ fn block(
                     expression(expression_at, &symbols, &locals, visit)?;
                 }
             }
-            S::Return(Some(value))
-            | S::Throw(value)
-            | S::Output { value, .. }
-            | S::Discard(value) => {
+            S::Return(Some(value)) | S::Throw(value) | S::Discard(value) => {
                 expression(value, &symbols, &locals, visit)?;
             }
             S::If { arms, alternative } => {
@@ -267,7 +264,7 @@ fn expression(
                 expression(item, symbols, locals, visit)?;
             }
         }
-        E::Range(items) | E::Fixed(items) => {
+        E::Range(items) | E::Fixed(items) | E::Interpolate(items) => {
             for item in items {
                 expression(item, symbols, locals, visit)?;
             }

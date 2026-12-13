@@ -1,6 +1,6 @@
 # cdt
 
-`cdt` transpiles C∆ to Rust and uses Cargo and rustc to build native executables. Version 0.3 implements the first C∆ 2027 draft subset on Linux.
+`cdt` transpiles C∆ to Rust and uses Cargo and rustc to build native executables. Version 0.8 implements the portable library milestone of the C∆ 2027 draft on Linux.
 
 - [C∆ 2027 draft standard](docs/standard-2027.md)
 - [Roadmap from cdt 0.1 to 1.0](ROADMAP.md)
@@ -28,7 +28,7 @@ The exported project includes a lockfile and a pinned source copy of `cdelta-std
 
 ## Features
 
-The current subset supports a parameterless `main` returning `void` or an integer exit status, or top-level statements in script mode. It includes typed `int`, `bool`, and `str` bindings, assignment, checked integer arithmetic, comparisons, Boolean operators, `if` / `elif` / `else`, `while`, `return`, and `print` / `println` statements. Output results are discarded in this subset. The full standard is the language target for later releases. Optimization flags control rustc's optimization level at this milestone.
+The current subset supports a parameterless `main` returning `void` or an integer exit status, or top-level statements in script mode. It includes typed `int`, `bool`, and `str` bindings, assignment, checked integer arithmetic, comparisons, Boolean operators, `if` / `elif` / `else`, `while`, `return`, and `print` / `println` statements. Output calls return a typed result that a statement can discard. The full standard is the language target for later releases. Optimization flags control the Rust backend profile.
 
 The frontend supports multiline parenthesized expressions, source diagnostics with recovery, `#if` branches, and hygienic one-parameter macros. Directives read Boolean flags from `[cfg]` in `cdt.toml` and from `--cfg NAME=true`.
 
@@ -94,3 +94,24 @@ patterns for checked extraction. Embedded non-static borrows are diagnosed.
 
 `println(stderr, value)` and `print(stderr, value)` select standard error.
 `stdout` explicitly selects the default stream.
+
+## Portable library and release builds
+
+Version 0.8 provides typed console input and output, UTF-8 text views and
+interpolation, checked math, file paths and binary I/O, clocks, and seeded
+randomness. The functions can be called from the prelude or imported from
+`std.console`, `std.text`, `std.math`, `std.fs`, `std.time`, and `std.random`.
+
+```cdelta
+import std.fs.exists
+
+func main() -> void:
+	auto name = input("Name? ", String)?
+	if exists("config.txt")?:
+		println("Hello, {name}")
+```
+
+Indent source blocks with tabs. Generated release projects use one codegen
+unit, symbol stripping, and abort on Rust panic. Release uses Thin LTO at
+numeric optimization levels and fat LTO for `-Os` and `-Oz`. The library's
+services are called directly so the linker can discard unused services.

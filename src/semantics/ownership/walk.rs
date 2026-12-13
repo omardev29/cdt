@@ -51,6 +51,23 @@ pub(super) fn direct<'a>(
             }
             walk(owner, if operation.mutates() { Modify } else { Read });
         }
+        E::Native(op, values, _) => {
+            for (index, value) in values.iter().enumerate() {
+                walk(
+                    value,
+                    if index == 0 && op.modifies_first() {
+                        Modify
+                    } else {
+                        Read
+                    },
+                );
+            }
+        }
+        E::Interpolate(values) => {
+            for value in values {
+                walk(value, Read);
+            }
+        }
         E::PackVariant(value) => walk(value, Consume),
         E::Array(values) | E::EnumValue(_, _, values) => {
             for value in values {
@@ -134,7 +151,7 @@ pub(super) fn block(
             | S::Throw(value) => {
                 expression(value, Consume, modes, visit);
             }
-            S::Output { value, .. } | S::Discard(value) => expression(value, Read, modes, visit),
+            S::Discard(value) => expression(value, Read, modes, visit),
             S::AssignIndex {
                 owner,
                 index,

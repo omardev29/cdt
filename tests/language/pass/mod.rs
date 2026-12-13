@@ -272,3 +272,5 @@ fn routes_console_output_to_the_selected_stream() {
 }
 
 mod collections;
+
+mod library;

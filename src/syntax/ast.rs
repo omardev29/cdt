@@ -51,11 +51,6 @@ pub enum StatementKind {
         index: Expression,
         value: Expression,
     },
-    Output {
-        stream: crate::ir::OutputStream,
-        value: Expression,
-        newline: bool,
-    },
     Discard(Expression),
     If {
         arms: Vec<(Expression, Vec<Statement>)>,
@@ -91,6 +86,7 @@ pub struct Expression {
 
 #[derive(Clone, Debug)]
 pub enum ExpressionKind {
+    Interpolate(Vec<Expression>),
     Integer(u64),
     Float(String),
     Boolean(bool),

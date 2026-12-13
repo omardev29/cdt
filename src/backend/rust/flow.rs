@@ -32,6 +32,7 @@ pub(super) fn error_variant(ty: Type) -> String {
         Type::ConversionError => "Conversion".into(),
         Type::BoundsError => "Bounds".into(),
         Type::Enum(id) => format!("Enum{id}"),
+        Type::StdError(error) => error.name().into(),
         _ => unreachable!("checked error type"),
     };
     format!("CdtError::{name}")
@@ -46,6 +47,7 @@ impl Emitter {
             ERRORS
                 .into_iter()
                 .chain(program.enums.iter().map(|item| Type::Enum(item.id)))
+                .chain(crate::ir::StdError::ALL.map(Type::StdError))
         };
         for ty in errors() {
             let name = error_variant(ty);

@@ -2,6 +2,13 @@ use crate::diagnostics::{Diagnostic, Position};
 
 use crate::ir::Operator;
 
+mod text;
+pub(super) use text::Part;
+
+pub(super) fn quoted_width(text: &str, position: Position) -> Result<usize, Diagnostic> {
+    text::scan_text(text, position).map(|(_, width)| width)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Kind {
     Identifier(String),
@@ -9,6 +16,7 @@ pub enum Kind {
     Integer(u64),
     Float(String),
     Text(String),
+    Interpolated(Vec<Part>),
     Func,
     Enum,
     Import,
@@ -225,7 +233,7 @@ fn scan_line(
                 offset += 2;
                 continue;
             }
-            b'"' => scan_text(rest, position)?,
+            b'"' => text::scan_text(rest, position)?,
             b'0'..=b'9' => scan_number(rest, position)?,
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                 let width = rest
@@ -351,38 +359,6 @@ fn scan_integer(text: &str, position: Position) -> Result<(Kind, usize), Diagnos
     let value = u64::from_str_radix(&digits.replace('_', ""), radix)
         .map_err(|_| Diagnostic::new(position, "integer literal is out of range"))?;
     Ok((Kind::Integer(value), width))
-}
-
-fn scan_text(text: &str, position: Position) -> Result<(Kind, usize), Diagnostic> {
-    let mut output = String::new();
-    let mut characters = text.char_indices().skip(1).peekable();
-    while let Some((index, character)) = characters.next() {
-        match character {
-            '"' => return Ok((Kind::Text(output), index + 1)),
-            '\\' => {
-                let escape = match characters.next().map(|(_, escape)| escape) {
-                    Some('n') => '\n',
-                    Some('r') => '\r',
-                    Some('t') => '\t',
-                    Some('"') => '"',
-                    Some('\\') => '\\',
-                    _ => return Err(Diagnostic::new(position, "invalid string escape")),
-                };
-                output.push(escape);
-            }
-            '{' | '}' => {
-                if characters.next_if(|(_, next)| *next == character).is_none() {
-                    return Err(Diagnostic::new(
-                        position,
-                        "string interpolation is not supported in this release of cdt",
-                    ));
-                }
-                output.push(character);
-            }
-            _ => output.push(character),
-        }
-    }
-    Err(Diagnostic::new(position, "unterminated string"))
 }
 
 fn punctuation(text: &str) -> Option<(Kind, usize)> {

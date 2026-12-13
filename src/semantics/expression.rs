@@ -32,6 +32,17 @@ impl Checker<'_> {
             Syntax::Text(value) => {
                 Expression::literal(position, Type::Str, Literal::Text(value.clone()))
             }
+            Syntax::Interpolate(parts) => {
+                let parts = parts
+                    .iter()
+                    .map(|part| {
+                        let value = self.expression(part, None, guaranteed)?;
+                        super::library::displayable(&value)?;
+                        Ok(value)
+                    })
+                    .collect::<Result<_, Diagnostic>>()?;
+                Expression::new(position, Type::String, Kind::Interpolate(parts))
+            }
             Syntax::Name(name) => {
                 if let Some(&(id, variant)) = self.constructors.get(name) {
                     let value = self.enum_constructor(id, variant, &[], position, guaranteed)?;
@@ -304,7 +315,7 @@ impl Checker<'_> {
         }
     }
 
-    fn hint(&self, source: &Source) -> Option<Type> {
+    pub(super) fn hint(&self, source: &Source) -> Option<Type> {
         match &source.kind {
             Syntax::Name(name) => self.lookup(name).map(|binding| binding.declared),
             Syntax::TextAppend(..) => Some(Type::Void),

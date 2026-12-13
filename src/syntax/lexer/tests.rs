@@ -24,7 +24,7 @@ fn checks_string_spelling_and_indentation() {
     for source in [
         "\"unfinished",
         "/* unfinished",
-        "\"{value}\"",
+        "\"value}\"",
         " println(0)",
         "\t\tprintln(0)",
     ] {
@@ -33,5 +33,12 @@ fn checks_string_spelling_and_indentation() {
     assert_eq!(
         lex("\"{{value}}\\n\"").unwrap()[0].kind,
         Kind::Text("{value}\n".into())
+    );
+    assert_eq!(
+        lex("\"{value}\"").unwrap()[0].kind,
+        Kind::Interpolated(vec![Part::Hole {
+            offset: 2,
+            source: "value".into()
+        }])
     );
 }

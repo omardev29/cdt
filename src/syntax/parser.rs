@@ -12,6 +12,7 @@ mod enums;
 mod flow;
 mod functions;
 mod generics;
+mod interpolation;
 mod modules;
 mod range;
 
@@ -68,7 +69,11 @@ impl Parser {
                 })
                 .collect(),
             tokens: Tokens(tokens.into()),
-            imported_names: enum_types.keys().cloned().collect(),
+            imported_names: enum_types
+                .keys()
+                .cloned()
+                .chain(["Path".into(), "Rng".into()])
+                .collect(),
             enum_types,
             type_variables: Default::default(),
             errors: Vec::new(),
@@ -193,6 +198,12 @@ impl Parser {
             "bool" => Ok(Type::Bool),
             "str" => Ok(Type::Str),
             "String" => Ok(Type::String),
+            "File" => Ok(Type::File),
+            "Path" => Ok(Type::Path),
+            "Rng" => Ok(Type::Rng),
+            name if let Some(error) = crate::ir::StdError::from_name(name) => {
+                Ok(Type::StdError(error))
+            }
             "Variant" => Ok(Type::Variant),
             "Range" => Ok(Type::Range),
             "ConversionError" => Ok(Type::ConversionError),
@@ -457,72 +468,44 @@ impl Parser {
                 name.as_str(),
                 "convert" | "range" | "len" | "Some" | "None" | "Ok" | "Err" | "String"
             ) || self.function_names.contains(&name)
+                || crate::ir::Native::lookup(&name).is_some()
                 || self.imported_names.contains(&name)
                 || name.contains('.')
                 || self.imported_names.contains("*"))
-                && !matches!(name.as_str(), "print" | "println")
             {
                 let value = self.call(name, position)?;
                 let value = self.postfix(value, 0)?;
                 StatementKind::Discard(value)
             } else {
-                let newline = match name.as_str() {
-                    "print" => false,
-                    "println" => true,
-                    _ => {
-                        let error = Diagnostic::new(
-                            position,
-                            format!("unsupported statement or call '{name}'"),
-                        );
-                        return Err(if self.starts_call() {
-                            error.suggest(&name, PRELUDE_CALLS)
-                        } else {
-                            error.suggest(
-                                &name,
-                                [
-                                    "auto",
-                                    "var",
-                                    "const",
-                                    "constexpr",
-                                    "inline",
-                                    "return",
-                                    "while",
-                                    "for",
-                                    "if",
-                                    "elif",
-                                    "else",
-                                    "break",
-                                    "continue",
-                                ],
-                            )
-                        });
-                    }
-                };
-                use crate::ir::OutputStream;
-                self.expect(Kind::LeftParen, "expected '(' after output function")?;
-                let mut value = self.expression(0)?;
-                let stream = if self.take_if(&Kind::Comma) {
-                    let stream = match &value.kind {
-                        ExpressionKind::Name(name) if name == "stdout" => OutputStream::Stdout,
-                        ExpressionKind::Name(name) if name == "stderr" => OutputStream::Stderr,
-                        _ => {
-                            return Err(Diagnostic::new(
-                                value.position,
-                                "expected stdout or stderr before the output value",
-                            ));
-                        }
-                    };
-                    value = self.expression(0)?;
-                    stream
+                let error =
+                    Diagnostic::new(position, format!("unsupported statement or call '{name}'"));
+                return Err(if self.starts_call() {
+                    error.suggest(
+                        &name,
+                        PRELUDE_CALLS
+                            .into_iter()
+                            .chain(crate::ir::Native::ALL.iter().map(|op| op.names().1)),
+                    )
                 } else {
-                    OutputStream::Stdout
-                };
-                self.expect(Kind::RightParen, "expected ')' after output argument")?;
-                StatementKind::Output {
-                    value,
-                    newline,
-                    stream,
-                }
+                    error.suggest(
+                        &name,
+                        [
+                            "auto",
+                            "var",
+                            "const",
+                            "constexpr",
+                            "inline",
+                            "return",
+                            "while",
+                            "for",
+                            "if",
+                            "elif",
+                            "else",
+                            "break",
+                            "continue",
+                        ],
+                    )
+                });
             }
         };
         Ok(Statement { position, kind })
@@ -536,6 +519,7 @@ impl Parser {
         let position = token.position;
         let mut left = match token.kind {
             Kind::LeftBracket => self.fixed_literal(position)?,
+            Kind::Interpolated(parts) => self.interpolation(parts, position)?,
             Kind::LeftBrace => self.dictionary_literal(position)?,
             Kind::LeftParen => {
                 let value = self.expression(0)?;

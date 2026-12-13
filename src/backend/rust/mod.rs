@@ -2,6 +2,7 @@ mod collections;
 mod expression;
 mod flow;
 mod functions;
+mod library;
 mod source_map;
 
 use std::{fmt::Write as _, path::PathBuf};
@@ -84,6 +85,11 @@ fn rust_type(ty: Type) -> String {
         Type::String => "String".into(),
         Type::Range => "cdelta_std::range::Range".into(),
         Type::Void => "()".into(),
+        Type::StdError(error) => format!("cdelta_std::{}::{}", error.module(), error.name()),
+        Type::File => "cdelta_std::files::File".into(),
+        Type::Path => "cdelta_std::files::PathBuf".into(),
+        Type::Rng => "cdelta_std::random::Rng".into(),
+        Type::TextSplit => "_".into(),
         Type::ConversionError | Type::BoundsError => "&str".into(),
         Type::Error => "CdtError".into(),
         Type::Slice(item) => format!("&[{}]", rust_type(item.ty())),
@@ -190,24 +196,6 @@ impl Emitter {
                 previous,
             } => {
                 self.assignment_index(owner, index, value, previous.as_deref(), depth);
-            }
-            StatementKind::Output {
-                value,
-                newline,
-                stream,
-            } => {
-                let writer = match stream {
-                    crate::ir::OutputStream::Stdout => "write_stdout",
-                    crate::ir::OutputStream::Stderr => "write_stderr",
-                };
-                let borrow = if value.ty == Type::String { "&" } else { "" };
-                let value = self.expression(value);
-                self.line(
-                    depth,
-                    format_args!(
-                        "let _ = cdelta_std::console::{writer}({borrow}{value}, {newline});"
-                    ),
-                );
             }
             StatementKind::Discard(value) => {
                 let value = self.expression(value);

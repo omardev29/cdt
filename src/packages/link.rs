@@ -124,7 +124,9 @@ fn publish(
     }
     let module = &modules[index];
     for import in &module.imports {
-        publish(import.module, modules, surfaces, visited, active)?;
+        if let super::ImportTarget::Source { module, .. } = import.target {
+            publish(module, modules, surfaces, visited, active)?;
+        }
     }
     if module.program.using.iter().any(|(exported, _)| *exported) {
         let mut symbols = imported(index, module, surfaces)?;
@@ -151,10 +153,18 @@ fn publish(
 fn imported(index: usize, module: &Module, surfaces: &[Surface]) -> Result<Names, Diagnostic> {
     let mut names = surfaces[index].internal.clone();
     for (source, resolved) in module.program.imports.iter().zip(&module.imports) {
+        let super::ImportTarget::Source {
+            package,
+            module: other_index,
+        } = resolved.target
+        else {
+            import_standard(source, &mut names)?;
+            continue;
+        };
         let fallback = source.path.parts.last().unwrap();
-        let other = &surfaces[resolved.module];
+        let other = &surfaces[other_index];
         let public_only = matches!(source.alias, ImportAlias::Star)
-            || resolved.module != index && module.package != resolved.package;
+            || other_index != index && module.package != package;
         let visible = if public_only {
             &other.public
         } else {
@@ -217,6 +227,56 @@ fn imported(index: usize, module: &Module, surfaces: &[Surface]) -> Result<Names
         }
     }
     Ok(names)
+}
+
+fn import_standard(source: &ast::Import, names: &mut Names) -> Result<(), Diagnostic> {
+    let path = source.path.parts.join(".");
+    let prefix = format!("{path}.");
+    let module = source.path.parts.len() <= 2;
+    let mut matched = false;
+    for (group, member) in crate::ir::Native::ALL.iter().map(|op| op.names()) {
+        if group.is_empty() {
+            continue;
+        }
+        let symbol = format!("std.{group}.{member}");
+        let suffix = if symbol == path {
+            ""
+        } else if let Some(tail) = symbol.strip_prefix(&prefix) {
+            tail
+        } else {
+            continue;
+        };
+        matched = true;
+        let alias = match &source.alias {
+            ImportAlias::Star if module => suffix.to_owned(),
+            ImportAlias::Star => {
+                return Err(Diagnostic::new(
+                    source.path.position,
+                    "star imports require a module",
+                ));
+            }
+            ImportAlias::Name(alias) => format_alias(alias, suffix),
+            ImportAlias::Default if module => format_alias(&path, suffix),
+            ImportAlias::Default => format_alias(source.path.parts.last().unwrap(), suffix),
+        };
+        insert(names, alias, symbol, source.path.position)?;
+    }
+    if matched {
+        Ok(())
+    } else {
+        Err(Diagnostic::new(
+            source.path.position,
+            format!("unknown standard library import '{path}'"),
+        ))
+    }
+}
+
+fn format_alias(alias: &str, suffix: &str) -> String {
+    if suffix.is_empty() {
+        alias.to_owned()
+    } else {
+        format!("{alias}.{suffix}")
+    }
 }
 
 fn insert(

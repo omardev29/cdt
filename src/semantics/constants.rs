@@ -99,6 +99,8 @@ impl<'a> Evaluator<'a> {
             | Kind::Fixed(..)
             | Kind::Array(..)
             | Kind::EnumValue(..)
+            | Kind::Native(..)
+            | Kind::Interpolate(..)
             | Kind::Dictionary(..)
             | Kind::Collection(..)
             | Kind::PackVariant(..)

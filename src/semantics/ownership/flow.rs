@@ -251,9 +251,7 @@ impl Flow<'_> {
                 self.error_edge(state);
                 state.exits = true;
             }
-            S::Output { value, .. } | S::Discard(value) => {
-                self.expression(value, Read, state, after, &[])?
-            }
+            S::Discard(value) => self.expression(value, Read, state, after, &[])?,
             S::If { arms, alternative } => {
                 let mut next = state.clone();
                 let mut branches = Vec::new();
@@ -280,7 +278,17 @@ impl Flow<'_> {
                 body,
                 ..
             } => {
-                self.expression(iterable, Read, state, after, &[])?;
+                self.expression(
+                    iterable,
+                    if iterable.ty == Type::TextSplit {
+                        Consume
+                    } else {
+                        Read
+                    },
+                    state,
+                    after,
+                    &[],
+                )?;
                 if let Some(end) = end {
                     self.expression(end, Read, state, after, &[])?;
                 }
@@ -446,6 +454,10 @@ impl Flow<'_> {
                 _ => HashSet::from([Origin::Unknown]),
             },
             E::Propagate(value) => self.origin(value, state),
+            E::Native(crate::ir::Native::Trim | crate::ir::Native::Split, args, _) => args
+                .iter()
+                .flat_map(|arg| self.origin(arg, state))
+                .collect(),
             E::Collection(
                 owner,
                 crate::ir::CollectionOp::Keys

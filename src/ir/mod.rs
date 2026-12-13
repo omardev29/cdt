@@ -1,6 +1,8 @@
 //! Typed, backend-independent representation of the checked C∆ program.
 
+mod native;
 mod scalar;
+pub use native::{Native, StdError};
 
 pub use scalar::{Atom, Number, Operator, Type};
 
@@ -50,11 +52,6 @@ pub enum StatementKind {
         owner: Expression,
         index: Expression,
         value: Expression,
-    },
-    Output {
-        stream: crate::ir::OutputStream,
-        value: Expression,
-        newline: bool,
     },
     Discard(Expression),
     If {
@@ -124,6 +121,8 @@ pub enum ExpressionKind {
         checked: bool,
     },
     Propagate(Box<Expression>),
+    Native(Native, Vec<Expression>, OutputStream),
+    Interpolate(Vec<Expression>),
     OwnText(Box<Expression>),
     ShareText(Box<Expression>),
     TextView(Box<Expression>),

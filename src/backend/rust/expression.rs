@@ -8,6 +8,10 @@ impl Emitter {
     pub fn expression(&mut self, expression: &Expression) -> String {
         match &expression.kind {
             ExpressionKind::Literal(literal) => literal_rust(literal, expression.ty),
+            ExpressionKind::Native(op, values, stream) => {
+                self.library(*op, values, *stream, expression.ty)
+            }
+            ExpressionKind::Interpolate(values) => self.interpolate(values),
             ExpressionKind::Load(name) => {
                 if self
                     .parameter_modes
