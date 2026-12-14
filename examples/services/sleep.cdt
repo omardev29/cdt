@@ -1,5 +1,0 @@
-import std.time
-
-func main() -> void:
-	time.sleep(0.01)?
-	println("Timer complete")

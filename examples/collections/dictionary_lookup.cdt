@@ -1,8 +1,0 @@
-// Use get() when a key may be absent.
-func main() -> void:
-	var codes: Dictionary[String, int] = {"ok": 200}
-	match codes.get("missing"):
-		case Some(status: int):
-			println(status)
-		case None:
-			println("unknown code")

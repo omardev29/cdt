@@ -1,5 +1,0 @@
-// Send diagnostics to stderr so stdout can be piped separately.
-func main() -> void:
-	print(stdout, "status: ")?
-	println("ready")?
-	println(stderr, "diagnostic: demo")?

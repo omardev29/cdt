@@ -1,6 +1,0 @@
-import std.text
-// Count Unicode scalar values or bytes depending on what a caller needs.
-func main() -> void:
-	const word: str = "café"
-	println(text.len_chars(word))
-	println(text.len_bytes(word))

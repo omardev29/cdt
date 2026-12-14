@@ -1,9 +1,0 @@
-import std.math
-// Handle a zero divisor through a typed result.
-func main() -> void:
-	var total: int = 72
-	println(math.checked_mul(total, 2)?)
-	try:
-		println(math.checked_div(total, 0)?)
-	catch reason: MathError:
-		println("Cannot divide by zero")

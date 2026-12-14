@@ -1,7 +1,0 @@
-import std.fs
-// Use fs.exists() to check for a missing file while preserving permission errors.
-func main() -> void:
-	if fs.exists("cdt-example-absent.conf")?:
-		println("configuration found")
-	else:
-		println("using defaults")

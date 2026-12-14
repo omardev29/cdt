@@ -1,6 +1,0 @@
-// Slice a lazy range to adjust the progression without creating an array.
-func main() -> void:
-	auto even = range(0, 10, 2)
-	auto selected = even[1:4]
-	println(len(selected))
-	println(selected[-1])

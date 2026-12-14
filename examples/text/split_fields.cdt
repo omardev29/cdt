@@ -1,6 +1,0 @@
-import std.text
-// Iterate over fields as borrowed views of the original string.
-func main() -> void:
-	var line: String = "apples,pears,plums"
-	for fruit: str in text.split(line, ","):
-		println(fruit)

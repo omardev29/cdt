@@ -1,6 +1,0 @@
-import std.math
-// math.round() goes to the nearest integer; math.trunc() removes the fractional part.
-func main() -> void:
-	println(math.round(-2.5))
-	println(math.trunc(-2.9))
-	println(math.abs(-6.5))

@@ -1,9 +1,0 @@
-import std.fs
-// A File can read a fixed maximum number of bytes at a time.
-func main() -> void:
-	fs.write_bytes("cdt-example-chunks.bin", [10, 20, 30])?
-	auto file = fs.open("cdt-example-chunks.bin", "r")?
-	auto chunk = file.read(2)?
-	auto tail = file.read(2)?
-	println(len(chunk))
-	println(tail[0])

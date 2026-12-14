@@ -8,7 +8,6 @@ examples! {
     bit_flags => ("true\n", ["v_permissions"," & "]);
     while_loop => ("3\n2\n1\n", ["while","checked_sub"]);
     half_open_range => ("10\n", ["..","checked_add"]);
-    reverse_range => ("5\n3\n1\n", ["cdelta_std::range::Range::new"]);
     platform_branch => ("Unix\n", ["\"Unix\""]);
 }
 

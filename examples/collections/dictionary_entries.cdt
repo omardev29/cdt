@@ -1,6 +1,0 @@
-// Iterate over keys and values in insertion order.
-func main() -> void:
-	var stock: Dictionary[String, int] = {"tea": 2, "rice": 4}
-	stock["tea"] += 1
-	for (name: str, amount: int) in stock.items():
-		println("{name}: {amount}")

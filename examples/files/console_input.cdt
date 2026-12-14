@@ -1,5 +1,0 @@
-// Read a name and a typed number; ? propagates any input error.
-func main() -> void:
-	auto name = input("Name? ", String)?
-	auto year = input("Year? ", int)?
-	println("{name} / {year}")

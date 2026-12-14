@@ -1,4 +1,0 @@
-// A random die roll includes both endpoints; the outcome can vary each run.
-func main() -> void:
-	auto die = random(1, 6)
-	println(die >= 1 and die <= 6)

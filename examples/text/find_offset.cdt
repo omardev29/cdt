@@ -1,8 +1,0 @@
-import std.text
-// text.find() returns the first matching UTF-8 byte offset, or None.
-func main() -> void:
-	match text.find("café.txt", "."):
-		case Some(offset: int):
-			println(offset)
-		case None:
-			println("no extension")

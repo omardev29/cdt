@@ -1,6 +1,0 @@
-import std.text
-// text.trim() borrows the text inside surrounding Unicode whitespace.
-func main() -> void:
-	var raw: String = "  delta  "
-	auto label = text.trim(raw)
-	println(label)

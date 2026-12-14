@@ -1,6 +1,0 @@
-import std.fs
-// Construct a reusable native Path from text.
-func main() -> void:
-	auto path = fs.Path.new("cdt-example-path.txt")
-	fs.write_text(path, "stored")?
-	println(fs.exists(path)?)

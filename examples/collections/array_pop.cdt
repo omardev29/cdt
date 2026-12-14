@@ -1,8 +1,0 @@
-// Handle an empty array through the Option returned by pop().
-func main() -> void:
-	auto queue = [42]
-	match queue.pop():
-		case Some(value: int):
-			println(value)
-		case None:
-			println("empty")

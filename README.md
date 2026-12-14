@@ -2,7 +2,8 @@
 
 `cdt` **0.10.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release adds checked IR optimization and native package commands.
 
-- [Learn C∆ with 62 runnable examples](examples/README.md)
+- [Learn C∆ with runnable language examples](examples/README.md)
+- [Explore the standard library by module](https://github.com/omardev29/cdelta-std/tree/main/examples)
 - [C∆ 2027 draft standard](docs/standard-2027.md)
 - [Roadmap from cdt 0.1 to 1.0](ROADMAP.md)
 - [Repository rules](AGENT.md)
@@ -142,16 +143,7 @@ randomness. The prelude provides core functions such as `println`, `input`,
 `import std` or `import std.*`, write `std.math.abs(value)`. With
 `import std.math`, write `math.abs(value)`.
 
-```cdelta
-import std.fs
-import std.time
-
-func main() -> void:
-	auto name = input("Name? ", String)?
-	time.sleep(0.01)?
-	if fs.exists("config.txt")?:
-		println("Hello, {name}")
-```
+See the [file and time examples](https://github.com/omardev29/cdelta-std/tree/main/examples) for complete programs.
 
 Indent source blocks with tabs. Generated release projects use one codegen
 unit, symbol stripping, and abort on Rust panic. Release uses Thin LTO at
@@ -175,21 +167,7 @@ wait for a tick or `schedule.pending(timer)` to check without blocking.
 `watchsys.watch("config.toml")?` watches a path. Call
 `watchsys.poll(watcher)?` to read the changes since the previous snapshot.
 
-To build a CLI, give the inputs to `_app`. This example accepts a required
-name and an optional `--loud` flag, and it provides `--help`.
-
-```cdelta
-import std.cli
-
-func _app(name: str, loud: bool = false) -> void:
-	if loud:
-		println("HELLO, {name}!")
-	else:
-		println("Hello, {name}")
-
-func main() -> int:
-	return cli.run()
-```
+For a runnable CLI with a typed `_app`, see [the CLI examples](https://github.com/omardev29/cdelta-std/tree/main/examples/cli).
 
 See the [service contracts](docs/standard-2027.md#scheduling-file-watches-and-command-line-apps)
 for argument types, error handling, and polling behavior.

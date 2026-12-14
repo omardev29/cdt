@@ -1,9 +1,0 @@
-import std.math
-// Use checked arithmetic when overflow is a recoverable condition.
-func main() -> void:
-	var count: u8 = 255
-	match math.checked_add(count, 1):
-		case Ok(next: u8):
-			println(next)
-		case Err(reason: MathError):
-			println("counter full")

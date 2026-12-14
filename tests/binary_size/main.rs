@@ -49,7 +49,7 @@ fn unused_standard_imports_leave_hello_world_byte_identical() {
 fn file_io_stays_within_release_budget() {
     check(
         "file I/O",
-        include_str!("../../examples/files/text_round_trip.cdt"),
+        include_str!("fixtures/file_io.cdt"),
         286_752,
         Some(("", "Qué tal\n")),
     );

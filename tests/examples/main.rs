@@ -37,7 +37,6 @@ macro_rules! example_io {
 mod basics;
 mod classes;
 mod collections;
-mod files;
 mod functions;
 mod services;
 mod text;
@@ -57,7 +56,6 @@ fn every_example_has_a_test() {
         basics::paths(),
         classes::paths(),
         collections::paths(),
-        files::paths(),
         functions::paths(),
         services::paths(),
         text::paths(),

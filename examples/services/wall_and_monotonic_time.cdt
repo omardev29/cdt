@@ -1,7 +1,0 @@
-import std.time
-// Use the monotonic clock for measuring elapsed time and the wall clock for Unix time.
-func main() -> void:
-	auto start = time.monotonic_now()
-	auto elapsed = time.monotonic_now() - start
-	println(elapsed >= 0)
-	println(time.wall_now() > 0)

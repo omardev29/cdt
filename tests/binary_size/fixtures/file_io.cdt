@@ -1,0 +1,6 @@
+import std.fs
+
+func main() -> void:
+	fs.write_text("binary-size-note.txt", "Qué tal")?
+	auto note = fs.read_text("binary-size-note.txt")?
+	println(note)
