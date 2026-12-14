@@ -264,7 +264,7 @@ Constructors initialize locals in base and field declaration order, then assembl
 
 A package has sources, a `cdt.toml` manifest, and dependency aliases. Module paths resolve relative to the package's source root. An entry file uses the nearest manifest found in its ancestor directories. The current directory is not an implicit module search path. The frontend registers top-level types and signatures before checking bodies. Functions and types can refer across module cycles. A cycle in value initialization is rejected with its dependency path.
 
-An explicit member import can reach internal symbols from another module in the same package. `export` adds a top-level `const` or `constexpr` binding, function or overload, class, enum, or re-export to the package API. Class member visibility is independent of export status. `import file` introduces a module, `import file.Member` introduces a member, and `import file as *` imports exported declarations only, including within a package. Visible alias or import collisions are errors. Qualification and import aliases disambiguate.
+An explicit member import can reach internal symbols from another module in the same package. `export` adds a top-level `const` or `constexpr` binding, function or overload, class, enum, or re-export to the package API. Class member visibility is independent of export status. `import file` introduces a module named `file`. If `folder.file` resolves to a module, `import folder.file` and `import folder.file.*` both bind it as `file`. If a path resolves to a member, as in `import file.Member`, the import binds the member's final name. `as name` sets an explicit alias. For source modules, `import file as *` introduces exported declarations directly, including within a package. Visible alias or import collisions are errors. Qualification and import aliases disambiguate.
 
 `using file.Member` begins with an already visible module, resolves a qualified path with ordinary access checks, and introduces its last name from that line to the end of the current scope. It retains the symbol identity, visible overloads, and nominal types. It has no runtime value. Module-level `export using file.Member` explicitly re-exports an accessible alias. It does not expose a symbol inaccessible in its original package.
 
@@ -384,8 +384,14 @@ The library is linked according to use. Its names, results, effects, and ownersh
 | `std.math` | `abs`, `sqrt`, checked and wrapping operations, and total comparison | Primitive operations and specialized helpers |
 | `std.io` | Buffered readers and writers, bytes, typed I/O errors | `BufRead`, `Read`, `Write` |
 | `std.fs` | `Path`, `read_text`, `write_text`, `read_bytes`, `open` | `std::path`, `std::fs` |
-| `std.time` | `Duration`, `monotonic_now`, `wall_now` | `Duration`, `Instant`, `SystemTime` |
+| `std.time` | `Duration`, `monotonic_now`, `wall_now`, `sleep` | `Duration`, `Instant`, `SystemTime` |
 | `std.random` | `try_random` and a reproducible local generator | Random backend adapter |
+
+### Prelude and namespace imports
+
+Only prelude names are in scope implicitly. `import std` and `import std.*` bind the standard library as the `std` namespace, so a call to `abs` is written `std.math.abs(value)`. `import std.math` gives `math.abs(value)`. With `import std.math as m`, write `m.abs(value)`. An explicit member import such as `import std.math.abs` binds `abs` directly. A `.*` suffix retains the module namespace. The `as *` form is invalid for standard modules. Imports are local to the source file.
+
+A namespace import has no runtime effect. In cdt, native signatures are resolved from a built-in catalog, and the Rust backend enables only the runtime modules referenced by emitted code. An operation lowered directly to primitive Rust, such as `math.abs`, needs no runtime math module. If the generated program references no C∆ runtime modules, it has no dependency on `cdelta-std`.
 
 ### Shared implementation across backends
 
@@ -446,6 +452,8 @@ Mutating operations comply with loans held by views and iterators. Lookup and up
 
 Checked integer operations such as `checked_pow`, `checked_shl`, and `checked_shr` return results. Checked shifts report an invalid width and otherwise preserve direct bit behavior. `trunc` rounds toward zero and `round` rounds to the nearest integer with ties away from zero. Both return a float of the input type. Explicit approximate conversions handle permitted loss separately from exact `convert`. Transcendental functions document precision by target. `monotonic_now()` measures durations, while `wall_now()` may move backwards with the system clock.
 
+`std.time.sleep(seconds)` suspends the calling thread, using seconds as in Python. It accepts `int` or `float`, including fractional seconds with nanosecond rounding. A zero duration yields to the scheduler. Scheduling may delay the return beyond the requested duration. The function returns `Result[void, TimeError]`. Negative, non-finite, or out-of-range durations return `Err` without waiting. The maximum supported duration is the largest signed 64-bit nanosecond count. Sleeping is an observable effect.
+
 `random` uniformly chooses one of its discrete possible values. Its built-in signatures have the following behavior.
 
 | Call | Values |
@@ -493,7 +501,7 @@ case          = "case" pattern [ "if" expression ] ":" block ;
 declaration   = import | function | class | enumeration
               | "export" [ "inline" ] ( "const" | "constexpr" ) name ":" type "=" expression NL
               | "export" using_alias NL ;
-import        = "import" name { "." name } [ "as" ( name | "*" ) ] NL ;
+import        = "import" name { "." name } [ "." "*" | "as" ( name | "*" ) ] NL ;
 using_alias   = "using" name "." name { "." name } ;
 function      = [ "export" ] function_modifiers signature ":" block ;
 function_modifiers = [ "inline" ] [ "constexpr" ] ;
@@ -663,7 +671,7 @@ The required `constexpr` evaluation runs before Rust emission, including at `-O0
 
 Optimization uses target-aware constant propagation, checked partial evaluation, range analysis, unreachable blocks, and dead computations. It preserves termination, observable effects and their order, checked failures, error flow, and destructor behavior. Known loops may be evaluated with step, memory, and recursion limits. An effect-free loop with unknown termination remains. Ranges can eliminate redundant checks or expose safe slices to Rust optimization. Known concrete receivers can permit devirtualization. Foreign calls, I/O, randomness, and clock reads remain effectful. Floating computations require a model of target rounding, signed zero, and NaN behavior before folding. Machine-level register allocation, instruction selection, and vectorization remain the backend toolchain's job.
 
-cdt 0.10 applies checked integer, Boolean, and text simplification from `-O1`. Higher levels and both size profiles also evaluate scalar loops with a 4096-step per-loop budget and use proven fixed-array index ranges to simplify checked addressing. Failed or exhausted evaluation retains the original runtime operations. Floating-point arithmetic and external effects are left to runtime or the Rust optimizer.
+cdt 0.10 applies checked integer, Boolean, and text simplification from `-O1`. `-O2`, `-O3`, `-Os`, and `-Oz` also evaluate scalar loops with a 4096-step budget per evaluation attempt and use proven fixed-array index ranges to simplify checked addressing. Each visited statement and each loop iteration consumes a step, including nested work. Failed or exhausted evaluation retains the runtime loop. The budget limits this cdt optimization; it imposes no runtime limit on C∆ loops. Floating-point arithmetic and external effects are left to runtime or the Rust optimizer.
 
 A deterministic sum of the integers 0 through 9 can fold to a single attempted stdout write of 45. The optimizer still preserves the write, newline, and whether its result is inspected. Every transformation is qualified against the same behavior in `-O0`. Measurements distinguish runtime, code size, and compilation cost. Release speed uses Rust optimization and may use Thin LTO. Size modes can measure `s` versus `z`, LTO, and stripping. Symbols, static linking, and target-native CPU flags are explicit distribution choices. Rust panic strategy must not change the required ordinary cleanup of C∆ typed errors. A Rust adapter that catches panics needs a compatible profile.
 
@@ -717,11 +725,11 @@ Lean integration is experimental. A pinned extractor such as Aeneas can be evalu
 - [Kani documentation](https://model-checking.github.io/kani/)
 - [Aeneas](https://github.com/AeneasVerif/aeneas)
 
-## Portable library surface in cdt 0.8
+## Portable library surface
 
 The standard modules `std.console`, `std.text`, `std.math`, `std.fs`,
 `std.time`, and `std.random` export their corresponding operations.
-The portable entry points also have unqualified names in the prelude.
+Console output, console input, and `random` are available in the prelude. Other module functions require a namespace or member import.
 
 - `input(prompt, Type)` supports integers, floats, `bool`, and owned `String`.
   It drops the line terminator from text input. Numeric input and parsing reject non-finite floating values.
@@ -742,5 +750,5 @@ The portable entry points also have unqualified names in the prelude.
   `wall_now()` returns signed Unix nanoseconds as `int`.
 - `Rng.seeded(seed: u64)` uses SplitMix64. Its `.random` and
   `.try_random` methods follow the same interval and error rules as the
-  prelude functions, with independent state. Prelude randomness initializes
+  corresponding module functions, with independent state. Prelude randomness initializes
   its state lazily from the operating system.

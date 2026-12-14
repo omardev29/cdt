@@ -12,7 +12,7 @@ use std::{
 
 use support::{Case, Inputs, stderr};
 
-const MATH_REVISION: &str = "3c7bf9310adaa2434faac77f1139263554ab715a";
+const MATH_REVISION: &str = "69902eb698d86f40dc6c84f51f4207dcd6d15e34";
 
 fn compiler(directory: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cdt"));

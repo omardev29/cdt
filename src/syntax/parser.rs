@@ -545,12 +545,18 @@ impl Parser {
                 let error =
                     Diagnostic::new(position, format!("unsupported statement or call '{name}'"));
                 return Err(if self.starts_call() {
-                    error.suggest(
-                        &name,
-                        PRELUDE_CALLS
-                            .into_iter()
-                            .chain(crate::ir::Native::ALL.iter().map(|op| op.names().1)),
-                    )
+                    match crate::ir::Native::import_help(&name) {
+                        Some(help) => error.with_help(help),
+                        None => error.suggest(
+                            &name,
+                            PRELUDE_CALLS.into_iter().chain(
+                                crate::ir::Native::ALL
+                                    .iter()
+                                    .filter(|op| op.in_prelude())
+                                    .map(|op| op.names().1),
+                            ),
+                        ),
+                    }
                 } else {
                     error.suggest(
                         &name,

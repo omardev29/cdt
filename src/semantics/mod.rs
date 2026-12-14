@@ -612,6 +612,13 @@ impl Checker<'_> {
     }
 
     fn missing_macro(&self, name: &str, position: Position) -> Diagnostic {
+        if let Some(help) = ir::Native::import_help(name) {
+            return Diagnostic::new(
+                position,
+                format!("standard function '{name}' is not in scope"),
+            )
+            .with_help(help);
+        }
         Diagnostic::new(
             position,
             format!("no visible macro '{name}' or supported function with that name"),

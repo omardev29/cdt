@@ -35,7 +35,7 @@ fn resolve(
     if !locals.contains(name) {
         if let Some(resolved) = symbols.get(name) {
             *name = resolved.clone();
-        } else if name.contains('.') && crate::ir::Native::lookup(name).is_none() {
+        } else if name.contains('.') {
             return Err(Diagnostic::new(
                 position,
                 format!("qualified symbol '{name}' is not visible"),

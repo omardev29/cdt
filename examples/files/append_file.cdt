@@ -1,6 +1,7 @@
+import std.fs
 // Open with mode a to add data after a file's current contents.
 func main() -> void:
-	write_bytes("cdt-example-log.bin", [65])?
-	auto log = open("cdt-example-log.bin", "a")?
+	fs.write_bytes("cdt-example-log.bin", [65])?
+	auto log = fs.open("cdt-example-log.bin", "a")?
 	println(log.write([66])?)
-	println(read_text("cdt-example-log.bin")?)
+	println(fs.read_text("cdt-example-log.bin")?)

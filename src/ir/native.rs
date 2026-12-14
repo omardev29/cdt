@@ -8,16 +8,18 @@ pub enum StdError {
     File,
     Math,
     Random,
+    Time,
 }
 
 impl StdError {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Io,
         Self::Input,
         Self::Parse,
         Self::File,
         Self::Math,
         Self::Random,
+        Self::Time,
     ];
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -32,6 +34,7 @@ impl StdError {
             Self::File => "FileError",
             Self::Math => "MathError",
             Self::Random => "RandomError",
+            Self::Time => "TimeError",
         }
     }
 
@@ -42,6 +45,7 @@ impl StdError {
             Self::File => "files",
             Self::Math => "math",
             Self::Random => "random",
+            Self::Time => "time",
         }
     }
 }
@@ -65,15 +69,14 @@ macro_rules! builtins {
             }
 
             pub fn lookup(symbol: &str) -> Option<Self> {
-                let mut parts = symbol.strip_prefix("std.").map(|name| name.splitn(2, '.'));
+                let mut parts = symbol.strip_prefix("#std.").map(|name| name.splitn(2, '.'));
                 let qualified = parts.as_mut().and_then(|parts| Some((parts.next()?, parts.next()?)));
                 Self::ALL.iter().copied().find(|op| {
                     let (module, name) = op.names();
                     if let Some((group, member)) = qualified {
                         module == group && name == member
                     } else {
-                        symbol == name && !module.is_empty()
-                            || module.is_empty() && symbol == name && name.starts_with('#')
+                        symbol == name && (op.in_prelude() || module.is_empty())
                     }
                 })
             }
@@ -95,12 +98,27 @@ builtins! {
     Sqrt => "math": "sqrt", Round => "math": "round", Trunc => "math": "trunc",
     CheckedAdd => "math": "checked_add", CheckedMul => "math": "checked_mul",
     CheckedDiv => "math": "checked_div", Monotonic => "time": "monotonic_now",
-    Wall => "time": "wall_now", Random => "random": "random", TryRandom => "random": "try_random",
+    Wall => "time": "wall_now", Sleep => "time": "sleep", Random => "random": "random", TryRandom => "random": "try_random",
     Seeded => "random": "Rng.seeded", SeedRandom => "": "#method_random",
     SeedTryRandom => "": "#method_try_random",
 }
 
 impl Native {
+    pub const fn in_prelude(self) -> bool {
+        matches!(
+            self,
+            Self::Print | Self::Println | Self::Input | Self::Random
+        )
+    }
+
+    pub fn import_help(symbol: &str) -> Option<String> {
+        Self::ALL.iter().find_map(|op| {
+            let (module, member) = op.names();
+            (!module.is_empty() && !op.in_prelude() && symbol == member)
+                .then(|| format!("add 'import std.{module}' and call '{module}.{member}'"))
+        })
+    }
+
     pub fn from_method(name: &str) -> Option<Self> {
         Some(match name {
             "read" => Self::FileRead,

@@ -128,6 +128,16 @@ impl Checker<'_> {
                 (result(ty, StdError::File), vec![file, argument])
             }
             (Monotonic | Wall, []) => (Type::INT, Vec::new()),
+            (Sleep, [seconds]) => {
+                let seconds = self.expression(seconds, None, guaranteed)?;
+                if !matches!(seconds.ty, Type::INT | Type::Number(Number::F64)) {
+                    return Err(Diagnostic::new(
+                        seconds.position,
+                        "sleep requires int or float seconds",
+                    ));
+                }
+                (result(Atom::Void, StdError::Time), vec![seconds])
+            }
             (Seeded, [seed]) => (
                 Type::Rng,
                 vec![self.expect(seed, Type::Number(Number::U64), guaranteed)?],

@@ -137,22 +137,31 @@ patterns for checked extraction. Embedded non-static borrows are diagnosed.
 
 Version 0.8 provides typed console input and output, UTF-8 text views and
 interpolation, checked math, file paths and binary I/O, clocks, and seeded
-randomness. The functions can be called from the prelude or imported from
-`std.console`, `std.text`, `std.math`, `std.fs`, `std.time`, and `std.random`.
+randomness. The prelude provides core functions such as `println`, `input`,
+`random`, and `range`. Other library functions require an import. With
+`import std` or `import std.*`, write `std.math.abs(value)`. With
+`import std.math`, write `math.abs(value)`.
 
 ```cdelta
-import std.fs.exists
+import std.fs
+import std.time
 
 func main() -> void:
 	auto name = input("Name? ", String)?
-	if exists("config.txt")?:
+	time.sleep(0.01)?
+	if fs.exists("config.txt")?:
 		println("Hello, {name}")
 ```
 
 Indent source blocks with tabs. Generated release projects use one codegen
 unit, symbol stripping, and abort on Rust panic. Release uses Thin LTO at
-numeric optimization levels and fat LTO for `-Os` and `-Oz`. The library's
-services are called directly so the linker can discard unused services.
+numeric optimization levels and fat LTO for `-Os` and `-Oz`. Generated projects
+compile only the C∆ runtime modules referenced by the emitted Rust. An import
+alone adds no runtime dependency.
+
+At `-O2`, `-O3`, `-Os`, and `-Oz`, cdt has a 4096-step budget per attempt
+to fold a scalar loop. Steps count visited statements and loop iterations.
+If the budget runs out, cdt emits the runtime loop.
 
 
 ## Classes and properties

@@ -1,8 +1,9 @@
+import std.fs
 // Handle a file error as a value and continue with a default.
 import std.fs.read_text
 
 func main() -> void:
-	match read_text("cdt-example-absent.txt"):
+	match fs.read_text("cdt-example-absent.txt"):
 		case Ok(message: String):
 			println(message)
 		case Err(reason: FileError):

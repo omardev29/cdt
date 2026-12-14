@@ -135,11 +135,7 @@ fn supports_reexported_functions() {
 fn supports_nested_module_paths() {
     package(
         "nested_modules",
-        |n| {
-            format!(
-                "import parent.child\nfunc main() -> void:\n\tprintln(parent.child.shift({n}))\n"
-            )
-        },
+        |n| format!("import parent.child\nfunc main() -> void:\n\tprintln(child.shift({n}))\n"),
         &[("parent/child.cdt", VALUES)],
         |n| (n + 2).to_string(),
     );
@@ -330,4 +326,14 @@ fn git(path: &Path, args: &[&str]) -> String {
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
     String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn imports_nested_module_wildcards_into_the_same_namespace() {
+    package(
+        "nested_namespace_wildcard",
+        |n| format!("import parent.child.*\nfunc main() -> void:\n\tprintln(child.shift({n}))\n"),
+        &[("parent/child.cdt", VALUES)],
+        |n| (n + 2).to_string(),
+    );
 }

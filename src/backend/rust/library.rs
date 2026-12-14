@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::ir::{Expression, ExpressionKind as E, Literal, Native, Number, OutputStream, Type};
 
-use super::{Emitter, rust_type};
+use super::Emitter;
 
 impl Emitter {
     pub(super) fn interpolate(&mut self, values: &[Expression]) -> String {
@@ -44,6 +44,20 @@ impl Emitter {
         };
         let bytes = |index: usize| format!("&({})[..]", raw[index]);
         let name = op.names().1;
+        let module = match op {
+            Print | Println | Input => "console",
+            ParseInt | ParseFloat | Trim | Split | LenBytes | LenChars | StartsWith | EndsWith
+            | Find => "text",
+            ReadText | ReadBytes | Exists | WriteText | Open | WriteBytes | FileRead
+            | FileWrite | Path => "files",
+            Monotonic | Wall | Sleep => "time",
+            Seeded | Random | TryRandom | SeedRandom | SeedTryRandom => "random",
+            CheckedAdd | CheckedDiv | CheckedMul => "math",
+            Abs | Sqrt | Round | Trunc | Min | Max | Clamp => "",
+        };
+        if !module.is_empty() {
+            self.std_modules.insert(module);
+        }
         match op {
             Print | Println => {
                 let function = match stream {
@@ -67,7 +81,7 @@ impl Emitter {
                 };
                 format!(
                     "cdelta_std::console::input::<{}>({})",
-                    rust_type(value.ty()),
+                    self.rust_type(value.ty()),
                     text(0)
                 )
             }
@@ -84,6 +98,14 @@ impl Emitter {
             FileWrite => format!("cdelta_std::files::write(&mut ({}), {})", raw[0], bytes(1)),
             Path => format!("cdelta_std::files::PathBuf::from({})", text(0)),
             Monotonic | Wall => format!("cdelta_std::time::{name}()"),
+            Sleep => {
+                let function = if values[0].ty == Type::INT {
+                    "sleep_int"
+                } else {
+                    "sleep"
+                };
+                format!("cdelta_std::time::{function}({})", raw[0])
+            }
             Seeded => format!("cdelta_std::random::Rng::seeded({})", raw[0]),
             Random | TryRandom | SeedRandom | SeedTryRandom => {
                 let offset = usize::from(op.modifies_first());

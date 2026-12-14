@@ -1,5 +1,6 @@
-// Use sqrt() on a float to calculate a distance.
+import std.math
+// Use math.sqrt() on a float to calculate a distance.
 func main() -> void:
 	var horizontal: float = 3.0
 	var vertical: float = 4.0
-	println(sqrt(horizontal * horizontal + vertical * vertical))
+	println(math.sqrt(horizontal * horizontal + vertical * vertical))

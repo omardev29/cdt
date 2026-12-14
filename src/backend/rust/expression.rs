@@ -204,6 +204,7 @@ impl Emitter {
                     _ => unreachable!("checked range arity"),
                 };
                 self.fatal = true;
+                self.std_modules.insert("range");
                 format!(
                     "cdelta_std::range::Range::new({start}, {stop}, {step}).unwrap_or_else(|| cdt_fatal(\"range() step cannot be zero\"))"
                 )

@@ -226,7 +226,7 @@ fn imported(index: usize, module: &Module, surfaces: &[Surface]) -> Result<Names
                     )
                 })?;
             let alias = match &source.alias {
-                ImportAlias::Star => {
+                ImportAlias::Star | ImportAlias::NamespaceStar => {
                     return Err(Diagnostic::new(
                         source.path.position,
                         "star imports require a module",
@@ -253,7 +253,7 @@ fn imported(index: usize, module: &Module, surfaces: &[Surface]) -> Result<Names
             let alias = match &source.alias {
                 ImportAlias::Star => None,
                 ImportAlias::Name(name) => Some(name.clone()),
-                ImportAlias::Default => Some(source.path.parts.join(".")),
+                ImportAlias::Default | ImportAlias::NamespaceStar => Some(fallback.clone()),
             };
             let mut selected = visible.clone();
             if !public_only {
@@ -295,18 +295,24 @@ fn import_standard(source: &ast::Import, names: &mut Names) -> Result<(), Diagno
         };
         matched = true;
         let alias = match &source.alias {
-            ImportAlias::Star if module => suffix.to_owned(),
             ImportAlias::Star => {
+                return Err(Diagnostic::new(
+                    source.path.position,
+                    "standard library modules retain their namespace; use a dotted wildcard or an explicit alias",
+                ));
+            }
+            ImportAlias::NamespaceStar if !module => {
                 return Err(Diagnostic::new(
                     source.path.position,
                     "star imports require a module",
                 ));
             }
             ImportAlias::Name(alias) => format_alias(alias, suffix),
-            ImportAlias::Default if module => format_alias(&path, suffix),
-            ImportAlias::Default => format_alias(source.path.parts.last().unwrap(), suffix),
+            ImportAlias::Default | ImportAlias::NamespaceStar => {
+                format_alias(source.path.parts.last().unwrap(), suffix)
+            }
         };
-        insert(names, alias, symbol, source.path.position)?;
+        insert(names, alias, format!("#{symbol}"), source.path.position)?;
     }
     if matched {
         Ok(())

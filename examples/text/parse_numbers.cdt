@@ -1,6 +1,7 @@
+import std.text
 // Propagate a parse error rather than accepting a fallback number.
 func main() -> void:
-	auto count = parse_int(" 12 ")?
-	auto weight = parse_float("2.5")?
+	auto count = text.parse_int(" 12 ")?
+	auto weight = text.parse_float("2.5")?
 	println(count)
 	println(weight)

@@ -206,6 +206,7 @@ pub struct Import {
 #[derive(Debug, Clone)]
 pub enum ImportAlias {
     Default,
+    NamespaceStar,
     Name(String),
     Star,
 }

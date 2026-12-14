@@ -1,5 +1,6 @@
+import std.random
 // A local seed lets tests replay a sequence without touching the global generator.
 func main() -> void:
-	auto first = Rng.seeded(2027)
-	auto replay = Rng.seeded(2027)
+	auto first = random.Rng.seeded(2027)
+	auto replay = random.Rng.seeded(2027)
 	println(first.random(1, 6) == replay.random(1, 6))

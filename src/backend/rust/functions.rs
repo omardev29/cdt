@@ -1,6 +1,6 @@
 use crate::ir::{Program, StatementKind, Type, UseMode};
 
-use super::{Emitter, rust_type};
+use super::Emitter;
 
 impl Emitter {
     pub(super) fn functions(&mut self, program: &Program) {
@@ -12,7 +12,7 @@ impl Emitter {
                 ..
             } = &statement.kind
             {
-                let storage = rust_type(value.ty).replace('&', "&'static ");
+                let storage = self.rust_type(value.ty).replace('&', "&'static ");
                 self.line(0, format_args!("static g_{symbol}: std::sync::OnceLock<{storage}> = std::sync::OnceLock::new();"));
             }
         }
@@ -29,7 +29,7 @@ impl Emitter {
                         ""
                     };
                     if ty.owned() {
-                        let storage = rust_type(*ty).replace('&', "&'static ");
+                        let storage = self.rust_type(*ty).replace('&', "&'static ");
                         self.parameter_modes.insert(name.clone(), *mode);
                         match mode {
                             UseMode::Read => format!("v_{name}: &{lifetime}{storage}"),
@@ -37,7 +37,7 @@ impl Emitter {
                             UseMode::Consume => format!("mut v_{name}: {storage}"),
                         }
                     } else {
-                        let storage = rust_type(*ty);
+                        let storage = self.rust_type(*ty);
                         let ty = match *ty {
                             Type::ClassRef(_, true, _) if !lifetime.is_empty() => {
                                 storage.replace("'_", lifetime.trim())
@@ -58,7 +58,8 @@ impl Emitter {
             } else {
                 "'static"
             };
-            let result = rust_type(function.result)
+            let result = self
+                .rust_type(function.result)
                 .replace("'_ ", result_lifetime)
                 .replace("'_>", &format!("{result_lifetime}>"))
                 .replacen('&', &format!("&{result_lifetime} "), 1);

@@ -6,6 +6,7 @@ use super::Emitter;
 
 impl Emitter {
     pub(super) fn dictionary(&mut self, pairs: &[(Expression, Expression)]) -> String {
+        self.std_modules.insert("collections");
         let mut code =
             "{ let mut cdt_dict = cdelta_std::collections::Dictionary::new(); ".to_owned();
         for (key, value) in pairs {
@@ -136,7 +137,7 @@ impl Emitter {
         for arm in arms {
             match &arm.pattern {
                 Pattern::Variant(ty, name) if ty.linear() => {
-                    let ty = super::rust_type(*ty).replace('&', "&'static ");
+                    let ty = self.rust_type(*ty).replace('&', "&'static ");
                     self.line(depth + 1, format_args!("if cdt_subject.is::<{ty}>() {{"));
                     self.line(depth + 2, format_args!("let v_{name} = *cdt_subject.downcast::<{ty}>().unwrap_or_else(|_| unreachable!());"));
                     self.block(&arm.body, depth + 2);
@@ -144,7 +145,7 @@ impl Emitter {
                     self.line(depth + 1, "}");
                 }
                 Pattern::Variant(ty, name) => {
-                    let ty = super::rust_type(*ty).replace('&', "&'static ");
+                    let ty = self.rust_type(*ty).replace('&', "&'static ");
                     self.line(
                         depth + 1,
                         format_args!(
@@ -204,7 +205,7 @@ impl Emitter {
             for (variant, fields) in enumeration.variants.iter().enumerate() {
                 let fields = fields
                     .iter()
-                    .map(|ty| super::rust_type(*ty).replace('&', "&'static "))
+                    .map(|ty| self.rust_type(*ty).replace('&', "&'static "))
                     .collect::<Vec<_>>()
                     .join(", ");
                 self.line(1, format_args!("V{variant}({fields}),"));

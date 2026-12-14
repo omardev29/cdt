@@ -1,6 +1,7 @@
+import std.math
 // Minimum, maximum and clamping preserve the type of the operands.
 func main() -> void:
 	var reading: i16 = 130
-	println(min(reading, 100))
-	println(max(reading, 100))
-	println(clamp(reading, 0, 100))
+	println(math.min(reading, 100))
+	println(math.max(reading, 100))
+	println(math.clamp(reading, 0, 100))

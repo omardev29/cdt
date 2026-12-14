@@ -14,12 +14,7 @@ pub fn parse_int(text: &str) -> Result<i64, ParseError> {
 }
 
 pub fn parse_float(text: &str) -> Result<f64, ParseError> {
-    let value: f64 = text.trim().parse().map_err(|_| ParseError)?;
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(ParseError)
-    }
+    crate::parse_finite_float(text).ok_or(ParseError)
 }
 
 pub fn trim(text: &str) -> &str {

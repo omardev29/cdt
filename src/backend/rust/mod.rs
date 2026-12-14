@@ -5,18 +5,22 @@ mod functions;
 mod library;
 mod source_map;
 
-use std::{fmt::Write as _, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fmt::Write as _,
+    path::PathBuf,
+};
 
 use crate::{
     diagnostics::Position,
     ir::{Program, Statement, StatementKind, Type},
 };
-use flow::error_variant;
 pub use source_map::SourceMap;
 
 pub struct Emission {
     pub source: String,
     pub source_map: SourceMap,
+    pub std_modules: BTreeSet<&'static str>,
 }
 
 pub fn emit<'a>(
@@ -27,6 +31,8 @@ pub fn emit<'a>(
     let mut emitter = Emitter {
         output: String::new(),
         fatal: false,
+        std_modules: BTreeSet::new(),
+        error_types: HashSet::new(),
         handlers: Vec::new(),
         next_handler: 0,
         loops: Vec::new(),
@@ -53,7 +59,7 @@ pub fn emit<'a>(
             format_args!("#[allow(dead_code)] struct CdtClass{} {{", class.id),
         );
         for (name, ty) in &class.fields {
-            let ty = rust_type(*ty).replace('&', "&'static ");
+            let ty = emitter.rust_type(*ty).replace('&', "&'static ");
             emitter.line(1, format_args!("{name}: {ty},"));
         }
         emitter.line(0, "}");
@@ -94,6 +100,7 @@ pub fn emit<'a>(
     emitter.enums(program);
     emitter.functions(program);
     emitter.entry(program);
+    emitter.errors(program);
     if emitter.fatal {
         emitter.output.push_str(concat!(
             "\nfn cdt_fatal(message: &str) -> ! {\n",
@@ -105,12 +112,15 @@ pub fn emit<'a>(
     Emission {
         source: emitter.output,
         source_map: emitter.source_map,
+        std_modules: emitter.std_modules,
     }
 }
 
 struct Emitter {
     output: String,
     fatal: bool,
+    std_modules: BTreeSet<&'static str>,
+    error_types: HashSet<Type>,
     handlers: Vec<usize>,
     next_handler: usize,
     loops: Vec<usize>,
@@ -121,63 +131,80 @@ struct Emitter {
     source_map: SourceMap,
 }
 
-fn rust_type(ty: Type) -> String {
-    match ty {
-        Type::Number(number) => number.rust().into(),
-        Type::Bool => "bool".into(),
-        Type::Str => "&str".into(),
-        Type::String => "String".into(),
-        Type::Range => "cdelta_std::range::Range".into(),
-        Type::Void => "()".into(),
-        Type::StdError(error) => format!("cdelta_std::{}::{}", error.module(), error.name()),
-        Type::File => "cdelta_std::files::File".into(),
-        Type::Path => "cdelta_std::files::PathBuf".into(),
-        Type::Rng => "cdelta_std::random::Rng".into(),
-        Type::TextSplit => "_".into(),
-        Type::ConversionError | Type::BoundsError => "&str".into(),
-        Type::Error => "CdtError".into(),
-        Type::Slice(item) => format!("&[{}]", rust_type(item.ty())),
-        Type::Array(item) => format!("Vec<{}>", rust_type(item.ty())),
-        Type::Dictionary(key, item) => format!(
-            "cdelta_std::collections::Dictionary<{}, {}>",
-            rust_type(key.ty()),
-            rust_type(item.ty())
-        ),
-        Type::DictionaryIter(..) | Type::DictionaryItems(..) => "_".into(),
-        Type::Variant => "Box<dyn std::any::Any>".into(),
-        Type::VariantView => "&dyn std::any::Any".into(),
-        Type::Class(id) => format!("CdtClass{id}"),
-        Type::ClassRef(id, dynamic, nullable) => {
-            let inner = if dynamic {
-                format!("CdtDyn{id}<'_>")
-            } else {
-                format!("&CdtClass{id}")
-            };
-            if nullable {
-                format!("Option<{inner}>")
-            } else {
-                inner
+impl Emitter {
+    fn rust_type(&mut self, ty: Type) -> String {
+        let module = match ty {
+            Type::Range => "range",
+            Type::StdError(error) => error.module(),
+            Type::File | Type::Path => "files",
+            Type::Rng => "random",
+            Type::Dictionary(..) => "collections",
+            _ => "",
+        };
+        if !module.is_empty() {
+            self.std_modules.insert(module);
+        }
+        match ty {
+            Type::Number(number) => number.rust().into(),
+            Type::Bool => "bool".into(),
+            Type::Str => "&str".into(),
+            Type::String => "String".into(),
+            Type::Range => "cdelta_std::range::Range".into(),
+            Type::Void => "()".into(),
+            Type::StdError(error) => format!("cdelta_std::{}::{}", error.module(), error.name()),
+            Type::File => "cdelta_std::files::File".into(),
+            Type::Path => "cdelta_std::files::PathBuf".into(),
+            Type::Rng => "cdelta_std::random::Rng".into(),
+            Type::TextSplit => "_".into(),
+            Type::ConversionError | Type::BoundsError => "&str".into(),
+            Type::Error => "CdtError".into(),
+            Type::Slice(item) => format!("&[{}]", self.rust_type(item.ty())),
+            Type::Array(item) => format!("Vec<{}>", self.rust_type(item.ty())),
+            Type::Dictionary(key, item) => format!(
+                "cdelta_std::collections::Dictionary<{}, {}>",
+                self.rust_type(key.ty()),
+                self.rust_type(item.ty())
+            ),
+            Type::DictionaryIter(..) | Type::DictionaryItems(..) => "_".into(),
+            Type::Variant => "Box<dyn std::any::Any>".into(),
+            Type::VariantView => "&dyn std::any::Any".into(),
+            Type::Class(id) => format!("CdtClass{id}"),
+            Type::ClassRef(id, dynamic, nullable) => {
+                let inner = if dynamic {
+                    format!("CdtDyn{id}<'_>")
+                } else {
+                    format!("&CdtClass{id}")
+                };
+                if nullable {
+                    format!("Option<{inner}>")
+                } else {
+                    inner
+                }
             }
+            Type::Enum(id) => format!("CdtEnum{id}"),
+            Type::Generic(_) => unreachable!("generic types are specialized before Rust emission"),
+            Type::WritableSlice(item) => format!("&mut [{}]", self.rust_type(item.ty())),
+            Type::Fixed(item, size) => format!("[{}; {size}]", self.rust_type(item.ty())),
+            Type::SplitPair(item, writable) => {
+                let slice = self.rust_type(if writable {
+                    Type::WritableSlice(item)
+                } else {
+                    Type::Slice(item)
+                });
+                format!("({slice}, {slice})")
+            }
+            Type::SplitResult(item, writable) => format!(
+                "Result<{}, &str>",
+                self.rust_type(Type::SplitPair(item, writable))
+            ),
+            Type::Option(item) => format!("Option<{}>", self.rust_type(item.ty())),
+            Type::Result(ok, err) => format!(
+                "Result<{}, {}>",
+                self.rust_type(ok.ty()),
+                self.rust_type(err.ty())
+            ),
+            Type::Conversion(number) => format!("Result<{}, &'static str>", number.rust()),
         }
-        Type::Enum(id) => format!("CdtEnum{id}"),
-        Type::Generic(_) => unreachable!("generic types are specialized before Rust emission"),
-        Type::WritableSlice(item) => format!("&mut [{}]", rust_type(item.ty())),
-        Type::Fixed(item, size) => format!("[{}; {size}]", rust_type(item.ty())),
-        Type::SplitPair(item, writable) => {
-            let slice = rust_type(if writable {
-                Type::WritableSlice(item)
-            } else {
-                Type::Slice(item)
-            });
-            format!("({slice}, {slice})")
-        }
-        Type::SplitResult(item, writable) => format!(
-            "Result<{}, &str>",
-            rust_type(Type::SplitPair(item, writable))
-        ),
-        Type::Option(item) => format!("Option<{}>", rust_type(item.ty())),
-        Type::Result(ok, err) => format!("Result<{}, {}>", rust_type(ok.ty()), rust_type(err.ty())),
-        Type::Conversion(number) => format!("Result<{}, &'static str>", number.rust()),
     }
 }
 
@@ -214,7 +241,7 @@ impl Emitter {
                 shared,
                 value,
             } => {
-                let ty = rust_type(value.ty);
+                let ty = self.rust_type(value.ty);
                 let already_shared = matches!(value.kind, crate::ir::ExpressionKind::ShareText(_));
                 let value = self.expression(value);
                 let qualifier = if *mutable { "mut " } else { "" };
@@ -247,10 +274,8 @@ impl Emitter {
                 self.line(depth, format_args!("v_{symbol} = {value};"));
             }
             StatementKind::Declare { symbol, ty } => {
-                self.line(
-                    depth,
-                    format_args!("let mut v_{symbol}: {};", rust_type(*ty)),
-                );
+                let ty = self.rust_type(*ty);
+                self.line(depth, format_args!("let mut v_{symbol}: {ty};"));
             }
             StatementKind::PutField(place, value) => {
                 let value = self.expression(value);
@@ -345,7 +370,7 @@ impl Emitter {
                 self.line(depth, "}");
             }
             StatementKind::Throw(value) => {
-                let error = error_variant(value.ty);
+                let error = self.error_variant(value.ty);
                 let value = self.expression(value);
                 let action = self.propagate_error(&format!("{error}({value})"));
                 self.line(depth, format_args!("{action};"));

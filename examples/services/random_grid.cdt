@@ -1,4 +1,5 @@
+import std.random
 // A floating draw with step 3 starts at the lower endpoint.
 func main() -> void:
-	auto point = try_random(1.0, 8.0, 3)?
+	auto point = random.try_random(1.0, 8.0, 3)?
 	println(point == 1.0 or point == 4.0 or point == 7.0)

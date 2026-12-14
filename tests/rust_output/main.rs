@@ -286,3 +286,43 @@ fn retains_while_loops_that_exceed_the_cdt_evaluation_budget() {
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(run.stdout, b"5000\n");
 }
+
+#[test]
+fn exports_only_the_runtime_modules_referenced_by_rust() {
+    let n = Inputs::new("runtime_features").next(1, 1000);
+    for (source, features) in [
+        ("auto unused = 1\n".to_owned(), None),
+        (
+            format!("import std.*\nprintln(\"cdelta_std::files {n}\")\n"),
+            Some(r#"["console"]"#),
+        ),
+        (
+            format!("import std.math\nprintln(math.abs(-{n}))\n"),
+            Some(r#"["console"]"#),
+        ),
+        (
+            "import std.time\nimport std.fs\ntime.sleep(0)?\n".to_owned(),
+            Some(r#"["time"]"#),
+        ),
+        (
+            format!("import std.math\nprintln(math.checked_add({n}, 1)?)\n"),
+            Some(r#"["console", "math"]"#),
+        ),
+    ] {
+        let case = Case::new(&source);
+        let export = case.cdt(&["--script", "-R", "-O0", "-o", "rust", "program.cdt"]);
+        assert!(export.status.success(), "{source}\n{}", stderr(&export));
+        let manifest = std::fs::read_to_string(case.path("rust/Cargo.toml")).unwrap();
+        if let Some(features) = features {
+            assert!(
+                manifest.contains(&format!("default-features = false, features = {features}")),
+                "{manifest}"
+            );
+        } else {
+            assert!(!manifest.contains("cdelta-std"), "{manifest}");
+            assert!(!case.path("rust/cdelta-std").exists());
+        }
+        let run = cargo_project(&case.path("rust"));
+        assert!(run.status.success(), "{source}\n{}", stderr(&run));
+    }
+}

@@ -2,7 +2,7 @@ use crate::ir::{
     Catch, Expression, MatchArm, Pattern, PatternPayload, Program, Statement, Tag, Type,
 };
 
-use super::{Emitter, rust_type};
+use super::Emitter;
 
 const ERRORS: [Type; 16] = [
     Type::Number(crate::ir::Number::I8),
@@ -23,7 +23,7 @@ const ERRORS: [Type; 16] = [
     Type::BoundsError,
 ];
 
-pub(super) fn error_variant(ty: Type) -> String {
+fn error_variant(ty: Type) -> String {
     let name = match ty {
         Type::Number(number) => format!("{number:?}"),
         Type::Bool => "Bool".into(),
@@ -39,20 +39,25 @@ pub(super) fn error_variant(ty: Type) -> String {
 }
 
 impl Emitter {
-    pub(super) fn entry(&mut self, program: &Program) {
+    pub(super) fn error_variant(&mut self, ty: Type) -> String {
+        self.error_types.insert(ty);
+        error_variant(ty)
+    }
+
+    pub(super) fn errors(&mut self, program: &Program) {
+        let errors: Vec<_> = ERRORS
+            .into_iter()
+            .chain(program.enums.iter().map(|item| Type::Enum(item.id)))
+            .chain(crate::ir::StdError::ALL.map(Type::StdError))
+            .filter(|ty| self.error_types.contains(ty))
+            .collect();
         self.line(0, "#[allow(dead_code)]");
         self.line(0, "#[derive(Clone, Copy)]");
         self.line(0, "enum CdtError {");
-        let errors = || {
-            ERRORS
-                .into_iter()
-                .chain(program.enums.iter().map(|item| Type::Enum(item.id)))
-                .chain(crate::ir::StdError::ALL.map(Type::StdError))
-        };
-        for ty in errors() {
+        for &ty in &errors {
             let name = error_variant(ty);
             let name = name.trim_start_matches("CdtError::");
-            let ty = rust_type(ty).replace("&str", "&'static str");
+            let ty = self.rust_type(ty).replace("&str", "&'static str");
             self.line(1, format_args!("{name}({ty}),"));
         }
         self.line(0, "}");
@@ -61,15 +66,25 @@ impl Emitter {
             1,
             "fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {",
         );
-        self.line(2, "match self {");
-        for ty in errors() {
+        self.line(
+            2,
+            if errors.is_empty() {
+                "match *self {"
+            } else {
+                "match self {"
+            },
+        );
+        for ty in errors {
             let variant = error_variant(ty);
             self.line(3, format_args!("{variant}(value) => value.fmt(out),"));
         }
         self.line(2, "}");
         self.line(1, "}");
         self.line(0, "}");
-        let ty = rust_type(program.result);
+    }
+
+    pub(super) fn entry(&mut self, program: &Program) {
+        let ty = self.rust_type(program.result);
         self.line(
             0,
             format_args!("fn cdt_entry() -> Result<{ty}, CdtError> {{"),
@@ -110,9 +125,9 @@ impl Emitter {
         }
     }
 
-    pub(super) fn propagating(&self, value: &str, wrap: Option<Type>) -> String {
+    pub(super) fn propagating(&mut self, value: &str, wrap: Option<Type>) -> String {
         let error = match wrap {
-            Some(ty) => format!("{}(cdt_error)", error_variant(ty)),
+            Some(ty) => format!("{}(cdt_error)", self.error_variant(ty)),
             None => "cdt_error".into(),
         };
         let action = self.propagate_error(&error);
@@ -137,7 +152,7 @@ impl Emitter {
             let symbol = &catch.symbol;
             let pattern = catch.ty.map_or_else(
                 || format!("v_{symbol}"),
-                |ty| format!("{}(v_{symbol})", error_variant(ty)),
+                |ty| format!("{}(v_{symbol})", self.error_variant(ty)),
             );
             self.line(depth + 2, format_args!("{pattern} => {{"));
             self.block(&catch.body, depth + 3);

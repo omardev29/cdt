@@ -25,8 +25,20 @@ impl Parser {
     }
 
     pub(super) fn import(&mut self) -> Result<Import, Diagnostic> {
-        let path = self.symbol_path()?;
-        let alias = if self.take_if(&Kind::As) {
+        let position = self.peek().position;
+        let mut parts = vec![self.name()?];
+        let mut namespace_star = false;
+        while self.take_if(&Kind::Dot) {
+            if self.take_if(&Kind::Operator(Operator::Multiply)) {
+                namespace_star = true;
+                break;
+            }
+            parts.push(self.name()?);
+        }
+        let path = Path { parts, position };
+        let alias = if namespace_star {
+            ImportAlias::NamespaceStar
+        } else if self.take_if(&Kind::As) {
             if self.take_if(&Kind::Operator(Operator::Multiply)) {
                 ImportAlias::Star
             } else {
@@ -39,8 +51,7 @@ impl Parser {
             ImportAlias::Name(name) => {
                 self.imported_names.insert(name.clone());
             }
-            ImportAlias::Default => {
-                self.imported_names.insert(path.parts[0].clone());
+            ImportAlias::Default | ImportAlias::NamespaceStar => {
                 self.imported_names
                     .insert(path.parts.last().unwrap().clone());
             }

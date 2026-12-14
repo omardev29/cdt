@@ -1,5 +1,6 @@
+import std.fs
 // Write a small UTF-8 note and read it back as an owned String.
 func main() -> void:
-	write_text("cdt-example-note.txt", "Qué tal")?
-	auto note = read_text("cdt-example-note.txt")?
+	fs.write_text("cdt-example-note.txt", "Qué tal")?
+	auto note = fs.read_text("cdt-example-note.txt")?
 	println(note)

@@ -1,6 +1,7 @@
+import std.text
 // Match a typed parse result when input may be invalid.
 func main() -> void:
-	match parse_int("twelve"):
+	match text.parse_int("twelve"):
 		case Ok(count: int):
 			println(count)
 		case Err(reason: ParseError):

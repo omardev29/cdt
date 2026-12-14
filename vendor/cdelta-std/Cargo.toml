@@ -4,3 +4,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
+
+[features]
+default = ["collections", "console", "files", "math", "random", "range", "text", "time"]
+collections = []
+console = []
+files = []
+math = []
+random = []
+range = []
+text = []
+time = []

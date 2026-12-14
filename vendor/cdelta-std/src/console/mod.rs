@@ -74,7 +74,7 @@ macro_rules! integer_input {
 integer_input!(i8, i16, i32, i64, u8, u16, u32, u64, usize);
 impl Input for f64 {
     fn parse_line(line: String) -> Result<Self, InputError> {
-        crate::text::parse_float(&line).map_err(|_| InputError::Malformed)
+        crate::parse_finite_float(&line).ok_or(InputError::Malformed)
     }
 }
 impl Input for f32 {

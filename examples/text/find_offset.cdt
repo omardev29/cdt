@@ -1,6 +1,7 @@
-// find() returns the first matching UTF-8 byte offset, or None.
+import std.text
+// text.find() returns the first matching UTF-8 byte offset, or None.
 func main() -> void:
-	match find("café.txt", "."):
+	match text.find("café.txt", "."):
 		case Some(offset: int):
 			println(offset)
 		case None:
