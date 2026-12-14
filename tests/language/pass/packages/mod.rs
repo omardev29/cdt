@@ -337,3 +337,13 @@ fn imports_nested_module_wildcards_into_the_same_namespace() {
         |n| (n + 2).to_string(),
     );
 }
+
+#[test]
+fn imports_a_file_wildcard_as_its_own_namespace() {
+    package(
+        "file_namespace_wildcard",
+        |n| format!("import values.*\nfunc main() -> void:\n\tprintln(values.shift({n}))\n"),
+        &[("values.cdt", VALUES)],
+        |n| (n + 2).to_string(),
+    );
+}

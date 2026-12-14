@@ -1,0 +1,25 @@
+func main() -> void:
+	#if RUNTIME
+	var seed: u64 = input("", u64)?
+	var iterations: u64 = input("", u64)?
+	if seed > 0xffffffff or iterations > 1000000000:
+		throw "input out of range"
+	#else
+	var seed: u64 = 123456789
+	#if SMALL
+	var iterations: u64 = 384
+	#else
+	var iterations: u64 = 100000000
+	#endif
+	#endif
+
+	var x: u64 = seed
+	var y: u64 = seed ^ 0xa5a5a5a5
+	var sum: u64 = 0
+	var i: u64 = 0
+	while i < iterations:
+		x = (x * 1664525 + 1013904223) & 0xffffffff
+		y = ((y ^ x) * 69069 + 1) & 0xffffffff
+		sum = (sum + (x ^ y)) & 0xffffffff
+		i += 1
+	println(sum)

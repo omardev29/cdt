@@ -25,3 +25,6 @@ optimization profile. The generated-Rust regressions isolate cdt's
 transformations. The low millisecond runtime in optimized builds is close to
 process-launch overhead on this machine. The [size budgets](binary_size/README.md)
 use separate fixed inputs and limits in CI.
+
+For a cross-language comparison, see
+[checked arithmetic across C∆, Rust, and C](runtime/arithmetic/README.md).

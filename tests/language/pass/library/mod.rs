@@ -200,3 +200,9 @@ example!(
     "import std.time\ntry:\n\ttime.sleep(-$n)?\ncatch error: TimeError:\n\tprintln($n)\n",
     "$n\n"
 );
+
+example!(
+    imports_a_standard_submodule_wildcard_as_its_own_namespace,
+    "import std.math.*\nprintln(math.abs(-$n))\nprintln(math.checked_add($n, 2)? - 2)\n",
+    "$n\n$n\n"
+);

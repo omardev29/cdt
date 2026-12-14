@@ -141,7 +141,7 @@ interpolation, checked math, file paths and binary I/O, clocks, and seeded
 randomness. The prelude provides core functions such as `println`, `input`,
 `random`, and `range`. Other library functions require an import. With
 `import std` or `import std.*`, write `std.math.abs(value)`. With
-`import std.math`, write `math.abs(value)`.
+`import std.math` or `import std.math.*`, write `math.abs(value)`.
 
 See the [file and time examples](https://github.com/omardev29/cdelta-std/tree/main/examples) for complete programs.
 
