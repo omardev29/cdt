@@ -1,4 +1,6 @@
 mod project;
+mod scaffold;
+pub use scaffold::create;
 pub(crate) mod scratch;
 
 use std::{
@@ -16,8 +18,15 @@ use scratch::Scratch;
 
 pub fn compile(options: &Options) -> Result<(), String> {
     let loaded = packages::load(options)?;
-    let program =
+    if loaded.library && options.mode == Mode::Build {
+        return Err(
+            "a library has no executable entry; use cdt --check or import it from an application"
+                .into(),
+        );
+    }
+    let mut program =
         semantics::check(loaded.program).map_err(|error| loaded.sources.render(&[error]))?;
+    crate::optimize::run(&mut program, options.optimization);
     let rust = rust::emit(&program, options.verbose, loaded.sources.maps());
 
     if options.mode == Mode::Emit {

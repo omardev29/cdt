@@ -154,6 +154,7 @@ pub enum ExpressionKind {
     Range(Vec<Expression>),
     RangeMember(Box<Expression>, RangeMember),
     RangeIndex(Box<Expression>, Box<Expression>),
+    ProvenIndex(Box<Expression>, Box<Expression>),
     RangeSlice(Box<Expression>, [Option<Box<Expression>>; 3]),
     RangeSearch(Box<Expression>, RangeSearch, Box<Expression>),
 }

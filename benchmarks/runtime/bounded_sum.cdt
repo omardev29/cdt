@@ -1,0 +1,12 @@
+func triangle() -> int:
+	auto total = 0
+	for i: int in 0..80:
+		total += i
+	return total
+
+func main() -> void:
+	auto repetitions = input("", int)?
+	auto result = 0
+	for i: int in 0..repetitions:
+		result += triangle()
+	println(result)

@@ -192,3 +192,38 @@ fn lowers_disjoint_writable_slices_to_checked_rust_reborrows() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(output.stdout, format!("{n}\n").as_bytes());
 }
+
+#[test]
+fn optional_optimizer_folds_bounded_loops_but_preserves_the_write() {
+    let n = Inputs::new("bounded_loop_rust").next(5, 24);
+    let source =
+        format!("auto total = 0\nfor value: int in 0..{n}:\n\ttotal += value\nprintln(total)\n");
+    let case = Case::new(&source);
+    let plain = case.cdt(&["--script", "-R", "-O0", "-o", "plain", "program.cdt"]);
+    let folded = case.cdt(&["--script", "-R", "-O2", "-o", "folded", "program.cdt"]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    assert!(folded.status.success(), "{}", stderr(&folded));
+    let plain = std::fs::read_to_string(case.path("plain/src/main.rs")).unwrap();
+    let folded = std::fs::read_to_string(case.path("folded/src/main.rs")).unwrap();
+    assert!(plain.contains("cdt_loop_") && plain.contains("checked_add"));
+    assert!(!folded.contains("cdt_loop_") && !folded.contains("checked_add"));
+    assert!(folded.contains(&format!("{}_i64", n * (n - 1) / 2)));
+    assert!(folded.contains("write_stdout"));
+}
+
+#[test]
+fn optional_range_analysis_proves_fixed_array_reads() {
+    let n = Inputs::new("proven_index_rust").next(5, 24);
+    let source =
+        format!("var values: [int; 3] = [{n}, 3, 5]\nfor i: int in 0..3:\n\tprintln(values[i])\n");
+    let case = Case::new(&source);
+    let plain = case.cdt(&["--script", "-R", "-O0", "-o", "plain", "program.cdt"]);
+    let folded = case.cdt(&["--script", "-R", "-O2", "-o", "folded", "program.cdt"]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    assert!(folded.status.success(), "{}", stderr(&folded));
+    let plain = std::fs::read_to_string(case.path("plain/src/main.rs")).unwrap();
+    let folded = std::fs::read_to_string(case.path("folded/src/main.rs")).unwrap();
+    assert!(plain.contains("array or slice index is out of bounds"));
+    assert!(!folded.contains("array or slice index is out of bounds"));
+    assert!(folded.contains("as usize") && folded.contains("cdt_loop_"));
+}

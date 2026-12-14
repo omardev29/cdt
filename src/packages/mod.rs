@@ -1,5 +1,6 @@
 //! Package and module resolution for the C∆ frontend.
 mod git;
+mod install;
 mod link;
 mod lock;
 mod manifest;
@@ -16,12 +17,14 @@ use crate::{
     syntax::{self, ast},
 };
 
+pub use install::install;
 pub use manifest::default_entry;
 
 pub struct Loaded {
     pub program: ast::Program,
     pub sources: Sources,
     pub lock: Option<lock::Update>,
+    pub library: bool,
 }
 
 #[derive(Default)]
@@ -85,8 +88,12 @@ enum ImportTarget {
 struct Resolver<'a> {
     workspace: PathBuf,
     options: &'a Options,
+    manifest_override: Option<&'a toml::Table>,
+    staged_vendor: Option<&'a Path>,
+    library: bool,
     packages: Vec<manifest::Manifest>,
     active_packages: Vec<PathBuf>,
+    identities: HashMap<String, usize>,
     modules: Vec<Module>,
     module_ids: HashMap<PathBuf, usize>,
     sources: Sources,
@@ -103,16 +110,27 @@ pub fn load(options: &Options) -> Result<Loaded, String> {
         .as_ref()
         .map_or(directory, |path| path.parent().unwrap())
         .to_path_buf();
+    let library = if let Some(path) = manifest.as_ref().filter(|_| !options.script) {
+        let table = manifest::read(path)?;
+        manifest::is_library(&table)?
+            && manifest::entry(&root, &table).is_ok_and(|path| path == entry)
+    } else {
+        false
+    };
     let mut resolver = Resolver {
         workspace: root.clone(),
         options,
+        manifest_override: None,
+        staged_vendor: None,
+        library,
         packages: Vec::new(),
         active_packages: Vec::new(),
+        identities: HashMap::new(),
         modules: Vec::new(),
         module_ids: HashMap::new(),
         sources: Sources::default(),
     };
-    resolver.package(root.clone(), true)?;
+    resolver.package(root.clone(), true, None)?;
     let lock = if manifest.is_some() {
         lock::validate(&root, &resolver.packages, options)?
     } else if options.locked {
@@ -127,12 +145,27 @@ pub fn load(options: &Options) -> Result<Loaded, String> {
         program,
         sources: resolver.sources,
         lock,
+        library,
     })
 }
 
 impl Resolver<'_> {
-    fn package(&mut self, root: PathBuf, entry: bool) -> Result<usize, String> {
-        if let Some(start) = self.active_packages.iter().position(|path| *path == root) {
+    fn package(
+        &mut self,
+        root: PathBuf,
+        entry: bool,
+        identity: Option<String>,
+    ) -> Result<usize, String> {
+        let existing_identity = identity
+            .as_ref()
+            .and_then(|id| self.identities.get(id))
+            .copied();
+        let physical = existing_identity.map_or(&root, |index| &self.packages[index].root);
+        if let Some(start) = self
+            .active_packages
+            .iter()
+            .position(|path| path == physical)
+        {
             let chain = self.active_packages[start..]
                 .iter()
                 .chain(std::iter::once(&root))
@@ -148,23 +181,39 @@ impl Resolver<'_> {
         {
             return Ok(index);
         }
+        if let Some(index) = existing_identity {
+            return Ok(index);
+        }
         let path = root.join("cdt.toml");
-        let table = if path.is_file() {
+        let table = if entry && let Some(table) = self.manifest_override {
+            table.clone()
+        } else if path.is_file() {
             manifest::read(&path)?
         } else {
             toml::Table::new()
         };
-        let package = manifest::load(root.clone(), &table, self.options, entry, &self.workspace)?;
+        let package = manifest::load(
+            root.clone(),
+            &table,
+            self.options,
+            entry,
+            &self.workspace,
+            self.staged_vendor,
+        )?;
         let dependencies = package
             .dependencies
             .iter()
-            .map(|dep| dep.root.clone())
+            .map(|dep| (dep.root.clone(), dep.identity.clone()))
             .collect::<Vec<_>>();
         let index = self.packages.len();
         self.packages.push(package);
+        if let Some(identity) = identity {
+            self.identities.insert(identity, index);
+        }
         self.active_packages.push(root);
-        for dependency in dependencies {
-            self.package(dependency, false)?;
+        for (edge, (dependency, identity)) in dependencies.into_iter().enumerate() {
+            let target = self.package(dependency, false, identity)?;
+            self.packages[index].dependencies[edge].root = self.packages[target].root.clone();
         }
         self.active_packages.pop();
         Ok(index)
@@ -186,7 +235,7 @@ impl Resolver<'_> {
             &path,
             &self.packages[package].flags,
             entry && self.options.script,
-            !entry,
+            !entry || self.library,
         )?;
         let requested: Vec<_> = program
             .imports
@@ -267,4 +316,48 @@ fn find_module(root: &Path, parts: &[String]) -> Result<Option<PathBuf>, String>
         }
     }
     Ok(None)
+}
+
+fn validate_install(
+    root: &Path,
+    application: &toml::Table,
+    staged_vendor: Option<&Path>,
+    alias: &str,
+    lockfile: &mut toml::Table,
+) -> Result<(), String> {
+    for release in [false, true] {
+        let options = Options::inspection(root.join("cdt.toml"), release);
+        let mut resolver = Resolver {
+            workspace: root.to_owned(),
+            options: &options,
+            manifest_override: Some(application),
+            staged_vendor,
+            library: false,
+            packages: Vec::new(),
+            active_packages: Vec::new(),
+            identities: HashMap::new(),
+            modules: Vec::new(),
+            module_ids: HashMap::new(),
+            sources: Sources::default(),
+        };
+        resolver.package(root.to_owned(), true, None)?;
+        if let Some(dependency) = resolver.packages[0]
+            .dependencies
+            .iter()
+            .find(|dep| dep.alias == alias)
+        {
+            let index = resolver
+                .packages
+                .iter()
+                .position(|package| package.root == dependency.root)
+                .ok_or("dependency was not resolved")?;
+            let input = manifest::library_entry(&resolver.packages[index])?;
+            resolver.module(index, input, false)?;
+            let program = link::combine(std::mem::take(&mut resolver.modules))
+                .map_err(|error| resolver.sources.render(&[error]))?;
+            crate::semantics::check(program).map_err(|error| resolver.sources.render(&[error]))?;
+        }
+        lock::record(lockfile, &resolver.packages, &options)?;
+    }
+    Ok(())
 }

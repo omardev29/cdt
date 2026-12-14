@@ -20,9 +20,24 @@ pub fn evaluate(expression: &Expression) -> Option<Literal> {
     Evaluator::default().evaluate(expression)
 }
 
+pub(crate) fn checked_integer_expression<'a>(
+    expression: &'a Expression,
+    locals: impl Iterator<Item = (&'a str, &'a Literal)>,
+) -> Option<Literal> {
+    Evaluator {
+        locals: locals
+            .filter(|(_, value)| !matches!(value, Literal::Float(_)))
+            .map(|(name, value)| (name, value.clone()))
+            .collect(),
+        integer_only: true,
+    }
+    .evaluate(expression)
+}
+
 #[derive(Default)]
 struct Evaluator<'a> {
     locals: HashMap<&'a str, Literal>,
+    integer_only: bool,
 }
 
 impl<'a> Evaluator<'a> {
@@ -30,6 +45,9 @@ impl<'a> Evaluator<'a> {
         use ExpressionKind as Kind;
         use Literal::*;
         use Operator::*;
+        if self.integer_only && expression.ty.number().is_some_and(Number::floating) {
+            return None;
+        }
         let result = match &expression.kind {
             Kind::Literal(value) => return Some(value.clone()),
             Kind::Load(name) => return self.locals.get(name.as_str()).cloned(),
@@ -89,6 +107,7 @@ impl<'a> Evaluator<'a> {
             | Kind::Range(..)
             | Kind::RangeMember(..)
             | Kind::RangeIndex(..)
+            | Kind::ProvenIndex(..)
             | Kind::RangeSlice(..)
             | Kind::RangeSearch(..)
             | Kind::OwnText(..)

@@ -151,6 +151,7 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
         | E::TextAppend(left, right)
         | E::Split(left, right, _)
         | E::RangeIndex(left, right)
+        | E::ProvenIndex(left, right)
         | E::RangeSearch(left, _, right)
         | E::Scoped {
             argument: left,

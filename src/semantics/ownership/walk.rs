@@ -127,6 +127,7 @@ pub(super) fn direct<'a>(
         E::SameRef(left, right)
         | E::Binary(left, _, right)
         | E::RangeIndex(left, right)
+        | E::ProvenIndex(left, right)
         | E::RangeSearch(left, _, right) => {
             walk(left, Read);
             walk(right, Read);

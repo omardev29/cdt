@@ -276,3 +276,5 @@ mod collections;
 mod library;
 
 mod classes;
+
+mod optimization;

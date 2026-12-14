@@ -19,6 +19,7 @@ pub struct Manifest {
 pub struct Dependency {
     pub alias: String,
     pub origin: String,
+    pub identity: Option<String>,
     pub root: PathBuf,
     pub conditions: BTreeMap<String, String>,
 }
@@ -43,21 +44,41 @@ pub fn default_entry() -> Result<PathBuf, String> {
     let manifest =
         find(&directory).ok_or("an input file is required when no cdt.toml is visible")?;
     let table = read(&manifest)?;
-    let explicit = table
-        .get("package")
-        .and_then(toml::Value::as_table)
-        .and_then(|package| package.get("entry"));
     let root = manifest.parent().unwrap();
-    let entry = if let Some(value) = explicit {
-        value
+    entry(root, &table)
+}
+
+pub(super) fn entry(root: &Path, table: &toml::Table) -> Result<PathBuf, String> {
+    let package = section(table, "package")?;
+    if let Some(explicit) = package.and_then(|table| table.get("entry")) {
+        let entry = explicit
             .as_str()
-            .ok_or("[package].entry must be a relative file path")?
-    } else if root.join("src/main.cdt").is_file() {
-        "src/main.cdt"
+            .ok_or("[package].entry must be a relative file path")?;
+        return confined(root, entry);
+    }
+    let name = if is_library(table)? {
+        "lib.cdt"
     } else {
         "main.cdt"
     };
-    confined(root, entry)
+    if let Some(source) = package.and_then(|table| table.get("source")) {
+        let source = source
+            .as_str()
+            .ok_or("[package].source must be a relative directory")?;
+        return confined(root, &format!("{source}/{name}"));
+    }
+    if root.join("src").join(name).is_file() {
+        confined(root, &format!("src/{name}"))
+    } else {
+        confined(root, name)
+    }
+}
+
+pub(super) fn is_library(table: &toml::Table) -> Result<bool, String> {
+    Ok(section(table, "package")?
+        .and_then(|package| package.get("kind"))
+        .and_then(toml::Value::as_str)
+        == Some("library"))
 }
 
 pub fn confined(root: &Path, path: &str) -> Result<PathBuf, String> {
@@ -77,6 +98,7 @@ pub fn load(
     options: &Options,
     entry: bool,
     workspace: &Path,
+    staged_vendor: Option<&Path>,
 ) -> Result<Manifest, String> {
     let package = section(table, "package")?;
     let declared_edition = package
@@ -179,17 +201,36 @@ pub fn load(
             if !active || !for_target || !for_flag {
                 continue;
             }
-            let (origin, path) = match (
+            let (origin, path, identity) = match (
                 optional_string(spec, "path")?,
                 optional_string(spec, "git")?,
                 optional_string(spec, "rev")?,
             ) {
                 (Some(path), None, None) if !Path::new(path).is_absolute() => {
-                    let result = root
-                        .join(path)
+                    let candidate = root.join(path);
+                    let staged = staged_vendor
+                        .and_then(|stage| {
+                            candidate
+                                .strip_prefix(workspace.join("vendor"))
+                                .ok()
+                                .map(|relative| stage.join(relative))
+                        })
+                        .filter(|path| path.exists());
+                    let result = staged
+                        .unwrap_or(candidate)
                         .canonicalize()
                         .map_err(|error| format!("cannot resolve dependency '{alias}': {error}"))?;
-                    (format!("path:{path}"), result)
+                    let identity = if result.starts_with(workspace.join("vendor"))
+                        || staged_vendor.is_some_and(|stage| result.starts_with(stage))
+                    {
+                        let library = read(&result.join("cdt.toml"))?;
+                        section(&library, "cdt-vendored")?
+                            .map(vendored_identity)
+                            .transpose()?
+                    } else {
+                        None
+                    };
+                    (format!("path:{path}"), result, identity)
                 }
                 (None, Some(url), Some(revision)) => {
                     let repository = if url.starts_with("./") || url.starts_with("../") {
@@ -205,6 +246,7 @@ pub fn load(
                     (
                         format!("git:{url}@{revision}"),
                         git::checkout(workspace, &repository, revision)?,
+                        Some(format!("{repository}@{}:", revision.to_ascii_lowercase())),
                     )
                 }
                 _ => {
@@ -219,6 +261,7 @@ pub fn load(
             dependencies.push(Dependency {
                 alias: alias.clone(),
                 origin,
+                identity,
                 root: path,
                 conditions: ["profile", "target", "cfg"]
                     .into_iter()
@@ -241,7 +284,10 @@ pub fn load(
     })
 }
 
-fn section<'a>(table: &'a toml::Table, name: &str) -> Result<Option<&'a toml::Table>, String> {
+pub(super) fn section<'a>(
+    table: &'a toml::Table,
+    name: &str,
+) -> Result<Option<&'a toml::Table>, String> {
     table
         .get(name)
         .map(|value| {
@@ -252,7 +298,10 @@ fn section<'a>(table: &'a toml::Table, name: &str) -> Result<Option<&'a toml::Ta
         .transpose()
 }
 
-fn optional_string<'a>(table: &'a toml::Table, name: &str) -> Result<Option<&'a str>, String> {
+pub(super) fn optional_string<'a>(
+    table: &'a toml::Table,
+    name: &str,
+) -> Result<Option<&'a str>, String> {
     table
         .get(name)
         .map(|value| {
@@ -261,4 +310,30 @@ fn optional_string<'a>(table: &'a toml::Table, name: &str) -> Result<Option<&'a 
                 .ok_or_else(|| format!("'{name}' must be a string"))
         })
         .transpose()
+}
+
+pub(super) fn library_entry(package: &Manifest) -> Result<PathBuf, String> {
+    let path = package.source.join("lib.cdt");
+    let source = path
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if source.is_file() && source.starts_with(&package.root) {
+        Ok(source)
+    } else {
+        Err(format!(
+            "{} must be a library source inside its package",
+            path.display()
+        ))
+    }
+}
+
+fn vendored_identity(row: &toml::Table) -> Result<String, String> {
+    let source = optional_string(row, "git")?.ok_or("vendored package needs its Git origin")?;
+    let revision = optional_string(row, "rev")?.ok_or("vendored package needs its Git revision")?;
+    let subpath = optional_string(row, "subpath")?.unwrap_or("");
+    git::validate_revision(revision)?;
+    Ok(format!(
+        "{source}@{}:{subpath}",
+        revision.to_ascii_lowercase()
+    ))
 }

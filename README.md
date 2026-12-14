@@ -1,6 +1,6 @@
 # cdt
 
-`cdt` **0.9.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release adds value classes, properties, and borrowed polymorphic dispatch.
+`cdt` **0.10.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release adds checked IR optimization and native package commands.
 
 - [Learn C∆ with 62 runnable examples](examples/README.md)
 - [C∆ 2027 draft standard](docs/standard-2027.md)
@@ -78,9 +78,20 @@ under `.cdt/git/` in the workspace. An entry can also select a `target`,
 a `profile` of `debug` or `release`, and a Boolean `cfg` name with optional
 `!` negation. Dependencies use their own edition and directive configuration.
 
-The [native package specification](docs/native-packages.md) shows a complete
-library layout usable with manual manifest declarations today and defines
-the planned `cdt add` and `cdt vendor` commands for 0.10.
+Create an application or a library scaffold, then choose a cached or
+vendored installation for each native dependency.
+
+```sh
+cdt create demo
+cd demo
+cdt add omardev29/extended_math
+cdt --release
+```
+
+`cdt vendor omardev29/extended_math` is the alternative installation mode
+for a fresh dependency. Use `cdt create --lib my_library` to scaffold a
+library and `cdt --check` to check its public module. See the [native package
+guide](docs/native-packages.md) for aliases, pins, and offline builds.
 
 ## Ownership
 
@@ -152,3 +163,13 @@ concrete receiver without heap allocation.
 
 See the runnable [property](examples/classes/property.cdt) and
 [polymorphic view](examples/classes/polymorphic_view.cdt) examples.
+
+
+## C∆ optimization in 0.10
+
+`-O0` keeps the checked C∆ IR without optional passes. `-O1` folds
+checked scalar expressions and removes unreachable code and unused literal
+bindings. `-O2`, `-O3`, `-Os`, and `-Oz` also evaluate bounded deterministic
+loops and use proven ranges for fixed-array reads. Rust still receives its
+matching profile. I/O, typed errors, and runtime checks retain their
+observable behavior. [Reproduce the benchmarks](benchmarks/README.md)

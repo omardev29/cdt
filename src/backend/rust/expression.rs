@@ -223,6 +223,11 @@ impl Emitter {
                 };
                 format!("({value}).{member}()")
             }
+            ExpressionKind::ProvenIndex(owner, index) => {
+                let owner = self.expression(owner);
+                let index = self.expression(index);
+                format!("({owner})[({index}) as usize]")
+            }
             ExpressionKind::RangeIndex(value, index) => {
                 if matches!(
                     value.ty,

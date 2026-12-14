@@ -9,12 +9,8 @@ use std::{
 use crate::driver::scratch::Scratch;
 
 pub fn checkout(workspace: &Path, origin: &str, revision: &str) -> Result<PathBuf, String> {
-    if revision.len() != 40 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("Git dependencies require a full 40-digit commit revision".into());
-    }
-    if origin.starts_with('-') || origin.contains("::") {
-        return Err("invalid or unsupported Git origin".into());
-    }
+    validate_revision(revision)?;
+    validate_origin(origin)?;
     let mut hash = DefaultHasher::new();
     origin.hash(&mut hash);
     let store = workspace
@@ -67,6 +63,36 @@ pub fn checkout(workspace: &Path, origin: &str, revision: &str) -> Result<PathBu
         ));
     }
     Ok(cache)
+}
+
+pub(super) fn default_revision(directory: &Path, origin: &str) -> Result<String, String> {
+    validate_origin(origin)?;
+    let listing = git(
+        directory,
+        &["ls-remote", "--exit-code", "--", origin, "HEAD"],
+    )?;
+    let revision = listing
+        .split_whitespace()
+        .next()
+        .ok_or("Git origin has no default commit")?;
+    validate_revision(revision)?;
+    Ok(revision.to_ascii_lowercase())
+}
+
+pub(super) fn validate_revision(revision: &str) -> Result<(), String> {
+    if revision.len() != 40 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Err("Git dependencies require a full 40-digit commit revision".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_origin(origin: &str) -> Result<(), String> {
+    if origin.is_empty() || origin.starts_with('-') || origin.contains("::") {
+        Err("invalid or unsupported Git origin".into())
+    } else {
+        Ok(())
+    }
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> Result<String, String> {

@@ -13,18 +13,7 @@ pub fn validate(
     options: &Options,
 ) -> Result<Option<Update>, String> {
     let path = root.join("cdt.lock");
-    let target = options
-        .target
-        .clone()
-        .unwrap_or_else(crate::cli::native_linux_target);
-    let config = packages[0]
-        .flags
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let profile = if options.release { "release" } else { "debug" };
-    let key = format!("{target}:{profile}:{config}");
+    let key = resolution_key(packages, options);
     let resolution = graph(packages);
     let existing = match fs::read_to_string(&path) {
         Ok(source) => source
@@ -47,6 +36,11 @@ pub fn validate(
         return Ok(None);
     }
     if options.locked {
+        let target = options
+            .target
+            .clone()
+            .unwrap_or_else(crate::cli::native_linux_target);
+        let profile = if options.release { "release" } else { "debug" };
         return Err(format!(
             "{} is missing or stale for {profile} on {target}. Build without --locked to update it.",
             path.display()
@@ -56,7 +50,47 @@ pub fn validate(
         path,
         key,
         resolution,
+        manifest: fs::read(root.join("cdt.toml")).map_err(|error| error.to_string())?,
     }))
+}
+
+fn resolution_key(packages: &[Manifest], options: &Options) -> String {
+    let target = options
+        .target
+        .clone()
+        .unwrap_or_else(crate::cli::native_linux_target);
+    let config = packages[0]
+        .flags
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let profile = if options.release { "release" } else { "debug" };
+    format!("{target}:{profile}:{config}")
+}
+
+pub(super) fn record(
+    lock: &mut toml::Table,
+    packages: &[Manifest],
+    options: &Options,
+) -> Result<(), String> {
+    set(lock, resolution_key(packages, options), graph(packages))
+}
+
+fn set(lock: &mut toml::Table, key: String, resolution: toml::Value) -> Result<(), String> {
+    if lock
+        .get("version")
+        .is_some_and(|version| version.as_integer() != Some(1))
+    {
+        return Err("unsupported cdt.lock version".into());
+    }
+    lock.insert("version".into(), toml::Value::Integer(1));
+    lock.entry("resolutions".to_owned())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+        .as_table_mut()
+        .ok_or("cdt.lock [resolutions] must be a table")?
+        .insert(key, resolution);
+    Ok(())
 }
 
 fn graph(packages: &[Manifest]) -> toml::Value {
@@ -103,35 +137,17 @@ pub struct Update {
     path: PathBuf,
     key: String,
     resolution: toml::Value,
+    manifest: Vec<u8>,
 }
 
 impl Update {
     pub fn write(self) -> Result<(), String> {
         let parent = self.path.parent().unwrap();
-        let lease = parent.join(".cdt.lock-write");
-        // Serialize the short read/modify/rename step without holding a lock during compilation.
-        let mut acquired = false;
-        for _ in 0..100 {
-            match fs::create_dir(&lease) {
-                Ok(()) => {
-                    acquired = true;
-                    break;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(error) => return Err(format!("cannot lock {}: {error}", self.path.display())),
-            }
+        let _lease = Lease::acquire(parent)?;
+        if fs::read(parent.join("cdt.toml")).map_err(|error| error.to_string())? != self.manifest {
+            return Err("cdt.toml changed during the build; run cdt again".into());
         }
-        if !acquired {
-            return Err(format!(
-                "another process is updating {}",
-                self.path.display()
-            ));
-        }
-        let result = self.replace(parent);
-        let release = fs::remove_dir(&lease);
-        result.and_then(|()| release.map_err(|error| format!("cannot release cdt.lock: {error}")))
+        self.replace(parent)
     }
 
     fn replace(&self, parent: &Path) -> Result<(), String> {
@@ -142,16 +158,35 @@ impl Update {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
             Err(error) => return Err(error.to_string()),
         };
-        lock.insert("version".into(), toml::Value::Integer(1));
-        lock.entry("resolutions".to_owned())
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-            .as_table_mut()
-            .ok_or("cdt.lock [resolutions] must be a table")?
-            .insert(self.key.clone(), self.resolution.clone());
+        set(&mut lock, self.key.clone(), self.resolution.clone())?;
         let scratch = Scratch::new(parent).map_err(|error| error.to_string())?;
         let temp = scratch.path().join("cdt.lock");
         fs::write(&temp, lock.to_string())
             .and_then(|()| fs::rename(&temp, &self.path))
             .map_err(|error| format!("cannot write {}: {error}", self.path.display()))
+    }
+}
+
+pub(super) struct Lease(PathBuf);
+
+impl Lease {
+    pub fn acquire(parent: &Path) -> Result<Self, String> {
+        let lease = parent.join(".cdt.lock-write");
+        for _ in 0..100 {
+            match fs::create_dir(&lease) {
+                Ok(()) => return Ok(Self(lease)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => return Err(format!("cannot lock {}: {error}", parent.display())),
+            }
+        }
+        Err(format!("another process is updating {}", parent.display()))
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
     }
 }

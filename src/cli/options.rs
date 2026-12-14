@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n\n\
+pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] [--name NAME] [DIRECTORY]\n    cdt add REPOSITORY [--as ALIAS] [--rev COMMIT]\n    cdt vendor REPOSITORY [--as ALIAS] [--rev COMMIT]\n\n\
     --script             Treat the file as top-level statements\n\
     --release            Build the native executable in release mode\n\
     -O0..-O3, -Os, -Oz   Set Rust's optimization level\n\
@@ -41,6 +41,24 @@ pub struct Options {
     pub optimization: &'static str,
     pub target: Option<String>,
     pub flags: BTreeMap<String, bool>,
+}
+
+impl Options {
+    pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
+        Self {
+            locked: false,
+            edition: None,
+            input,
+            output: None,
+            mode: Mode::Check,
+            script: false,
+            release,
+            verbose: false,
+            optimization: "0",
+            target: None,
+            flags: BTreeMap::new(),
+        }
+    }
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String> {

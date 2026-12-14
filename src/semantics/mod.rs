@@ -1,6 +1,6 @@
 mod classes;
 mod collections;
-mod constants;
+pub(crate) mod constants;
 mod effects;
 mod enums;
 mod expression;

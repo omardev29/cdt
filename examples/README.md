@@ -1,6 +1,6 @@
 # Learn C∆ by example
 
-These 62 programs run with cdt 0.9. Read [Hello world](hello.cdt) first, then pick the topic you want to explore.
+These 62 programs run with cdt 0.10. Read [Hello world](hello.cdt) first, then pick the topic you want to explore.
 
 | Topic | What to look at |
 | --- | --- |
