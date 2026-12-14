@@ -411,7 +411,76 @@ A namespace import has no runtime effect. In cdt, native signatures are resolved
 
 `watchsys.watch(path, recursive)` captures a baseline and returns `Result[Watcher, WatchError]`. Pass a `Path`, `str`, or `String` and optionally a Boolean recursion flag that defaults to false. A file can be watched before it exists. A directory includes its immediate entries and can include descendants. `watchsys.poll(watcher)` returns `Result[Array[WatchEvent], WatchError]` and advances the baseline on success. A changed path has kind `"created"`, `"modified"`, or `"deleted"` from `watchsys.kind(event)`. `watchsys.path(event)` returns the absolute path as a UTF-8 `String`. The watcher compares entry type, file size, and available modification timestamps and returns events in path order. Renames appear as deletion and creation. Polling observes snapshots, so transient changes between polls may be missed. Symbolic links are observed as entries. The poll operation performs no background work.
 
-`std.cli.run()` is called from the executable entry point and dispatches to a single non-generic `_app` function declared in the same file. Required parameters are positional. Parameters with static defaults are named options and underscores in their names become hyphens. Supported arguments include numeric types, `bool`, `str`, and positional `String`. For Boolean options, `--flag` means true and `--flag=false` selects false. Other options accept `--name value` or `--name=value`. `--` ends option parsing. `--help` and `-h` show usage and return 0 without invoking `_app`. Invalid or missing arguments report a diagnostic and return 2. A successful `void` app returns 0, an `int` result supplies the status, and a propagated error reports its message and returns 1. Use `return cli.run()` in an `int`-returning `main`.
+For calendar work, `schedule.planner()` creates an in-memory planner.
+`schedule.planner("state.txt")` instead opens exclusive, persistent state.
+Both return `Result[Planner, ScheduleError]`. A single supervised process
+owns a planner. Register a nonempty unique job ID with one of these
+operations.
+
+| Operation | Trigger |
+| --- | --- |
+| `schedule.add_interval(planner, id, seconds)` | A positive integer interval on the planner's one-second wall clock |
+| `schedule.add_once(planner, id, unix_seconds)` | A single UTC instant |
+| `schedule.add_cron(planner, id, expression, zone)` | A calendar expression in UTC or an IANA zone, defaulting to UTC |
+
+`schedule.timestamp("2027-01-03T08:30:00Z")` converts a UTC timestamp to
+Unix seconds. Cron uses five numeric fields in the order minute, hour, day
+of month, month, day of week. Fields support lists, inclusive ranges,
+and positive steps. Sunday is 0 or 7. When both day fields are
+restricted, either may match. When either field starts with `*`, both must
+match. Calendar scheduling covers 1970 through 2100 with bundled,
+versioned IANA transition data. `schedule.tz_version()` identifies the
+data version. A missing local time is skipped. A repeated local time
+fires only at its earlier UTC instant.
+
+`schedule.next(planner)` waits and returns the due job ID as
+`Result[Option[String], ScheduleError]`. It returns `None` if no
+occurrences remain. `schedule.take(planner)` has the same result and
+returns immediately. The application dispatches returned IDs. Use a
+supervisor such as systemd to start and restart the process. The planner
+coalesces overdue ticks. An in-memory planner starts from the current
+time. A persistent planner can recover at most one missed occurrence
+per unchanged job. It atomically checkpoints delivery before returning
+the job ID, so checkpointing records delivery rather than completion of
+the application's work.
+
+`std.cli.run()` is called from `main` and uses the declarations of a
+single non-generic `_app` in the same file. A regular `_app` is a
+single typed command. For multiple commands, declare a parameterless
+`_app` returning `void` with `cli.command("name", function,
+"description")` declarations. The description is optional. Each
+function's signature supplies its parameters. An option can add a short
+alias, a help description, and an environment variable via
+`cli.option("command", "parameter", "x", "description", "APP_VALUE")`.
+Use an empty command name for a single typed command. The help and
+environment arguments are optional. An empty alias leaves the long name
+as the only spelling.
+
+Required scalar parameters are positional. Scalars with static defaults
+become named options. Names use hyphens in place of underscores. Types
+include numbers, `bool`, text and payload-free enums. Supported
+`Option[T]` parameters become optional flags with `None` when absent.
+Supported `Array[T]` parameters accept repeated options in argument
+order. Use `String` for text inside `Option` or `Array`. A Boolean
+option by itself means true, and `--flag=false` selects false.
+Value-taking options accept `--name value` or `--name=value`.
+Short aliases accept `-x value` or `-x=value`. `--` ends option parsing.
+
+`--config FILE` reads UTF-8 `name=value` entries. For a CLI with
+subcommands, place entries under `[command]` sections. Blank lines and
+lines starting with `#` are ignored, and surrounding whitespace is
+trimmed. Repeat keys to supply an array. Values have no quoting or
+expansion syntax. Explicit command-line options take precedence over
+configured environment variables, then file values, then defaults.
+For repeatable environment values, separate items with commas. A value
+from a higher-priority source replaces the complete list from a
+lower-priority source.
+
+`--help` and `-h` show usage for the application or selected command
+without running a handler. Invalid input returns 2. A successful `void`
+handler returns 0, an `int` return supplies the status, and a
+propagated error reports its message and returns 1. Use
+`return cli.run()` in an `int`-returning `main`.
 
 The three services use independent runtime modules. Generated projects enable only the modules referenced by emitted code.
 

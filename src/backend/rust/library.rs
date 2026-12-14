@@ -51,9 +51,11 @@ impl Emitter {
             ReadText | ReadBytes | Exists | WriteText | Open | WriteBytes | FileRead
             | FileWrite | Path => "files",
             Monotonic | Wall | Sleep => "time",
-            ScheduleEvery | SchedulePending | ScheduleWait => "schedule",
+            ScheduleEvery | SchedulePending | ScheduleWait | Planner | ScheduleInterval
+            | ScheduleOnce | ScheduleCron | ScheduleNext | ScheduleTake | ScheduleTimestamp
+            | ScheduleTzVersion => "schedule",
             Watch | WatchPoll | WatchPath | WatchKind => "watchsys",
-            CliRun => "cli",
+            CliRun | CliRegister | CliMetadata => "cli",
             Seeded | Random | TryRandom | SeedRandom | SeedTryRandom => "random",
             CheckedAdd | CheckedDiv | CheckedMul => "math",
             NonEmpty | Abs | Sqrt | Round | Trunc | Min | Max | Clamp => "",
@@ -110,10 +112,33 @@ impl Emitter {
                 };
                 format!("cdelta_std::schedule::{function}({})", raw[0])
             }
+            Planner => {
+                let state = if values.is_empty() {
+                    "None".to_owned()
+                } else {
+                    format!("Some({})", text(0))
+                };
+                format!("cdelta_std::schedule::Planner::new({state})")
+            }
+            ScheduleInterval | ScheduleOnce => {
+                format!("({}).{name}({}, {})", raw[0], text(1), raw[2])
+            }
+            ScheduleCron => format!(
+                "({}).add_cron({}, {}, {})",
+                raw[0],
+                text(1),
+                text(2),
+                text(3)
+            ),
+            ScheduleNext => format!("({}).wait_next()", raw[0]),
+            ScheduleTake => format!("({}).take()", raw[0]),
+            ScheduleTimestamp => format!("cdelta_std::schedule::timestamp({})", text(0)),
+            ScheduleTzVersion => "cdelta_std::schedule::database_version()".to_owned(),
             SchedulePending | ScheduleWait | WatchPoll => format!("({}).{name}()", raw[0]),
             Watch => format!("cdelta_std::watchsys::watch({}, {})", path(0), raw[1]),
             WatchPath | WatchKind => format!("({}).{name}()", raw[0]),
             CliRun => "cdt_cli_run()".into(),
+            CliRegister | CliMetadata => unreachable!("CLI declarations are resolved statically"),
             Sleep => {
                 let function = if values[0].ty == Type::INT {
                     "sleep_int"

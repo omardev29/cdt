@@ -122,6 +122,7 @@ pub enum Type {
     Path,
     Rng,
     Schedule,
+    Planner,
     Watcher,
     WatchEvent,
     TextSplit,
@@ -178,6 +179,7 @@ impl fmt::Display for Type {
             Self::Path => out.write_str("Path"),
             Self::Rng => out.write_str("Rng"),
             Self::Schedule => out.write_str("Schedule"),
+            Self::Planner => out.write_str("Planner"),
             Self::Watcher => out.write_str("Watcher"),
             Self::WatchEvent => out.write_str("WatchEvent"),
             Self::TextSplit => out.write_str("text split iterator"),
@@ -273,10 +275,12 @@ pub enum Atom {
     Path,
     Rng,
     Schedule,
+    Planner,
     Watcher,
     WatchEvent,
     Bytes,
     WatchEvents,
+    ScheduledJob,
     Enum(usize),
     Class(usize),
     Generic(usize),
@@ -310,10 +314,12 @@ impl Atom {
             Self::Path => Type::Path,
             Self::Rng => Type::Rng,
             Self::Schedule => Type::Schedule,
+            Self::Planner => Type::Planner,
             Self::Watcher => Type::Watcher,
             Self::WatchEvent => Type::WatchEvent,
             Self::Bytes => Type::Array(Self::Number(Number::U8)),
             Self::WatchEvents => Type::Array(Self::WatchEvent),
+            Self::ScheduledJob => Type::Option(Self::String),
             Self::Void => Type::Void,
         }
     }
@@ -344,10 +350,12 @@ impl Type {
             Self::Path => Atom::Path,
             Self::Rng => Atom::Rng,
             Self::Schedule => Atom::Schedule,
+            Self::Planner => Atom::Planner,
             Self::Watcher => Atom::Watcher,
             Self::WatchEvent => Atom::WatchEvent,
             Self::Array(Atom::Number(Number::U8)) => Atom::Bytes,
             Self::Array(Atom::WatchEvent) => Atom::WatchEvents,
+            Self::Option(Atom::String) => Atom::ScheduledJob,
             Self::Void => Atom::Void,
             _ => return None,
         })
@@ -366,6 +374,7 @@ impl Type {
                 | Self::Path
                 | Self::Rng
                 | Self::Schedule
+                | Self::Planner
                 | Self::Watcher
                 | Self::WatchEvent
                 | Self::Class(_)
@@ -394,6 +403,7 @@ impl Type {
             | Self::File
             | Self::Rng
             | Self::Schedule
+            | Self::Planner
             | Self::Watcher
             | Self::WatchEvent
             | Self::TextSplit

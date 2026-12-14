@@ -1,18 +1,45 @@
 //! Cooperative interval scheduling on a monotonic clock.
 
+mod calendar;
+mod planner;
+mod state;
+
+pub use calendar::{database_version, timestamp};
+pub use planner::Planner;
+
 use std::{
-    fmt, thread,
+    fmt, io, thread,
     time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ScheduleError;
+pub enum ScheduleError {
+    Invalid(&'static str),
+    Io(io::ErrorKind),
+}
+
+impl ScheduleError {
+    pub(super) const fn new(message: &'static str) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl From<io::Error> for ScheduleError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
+const INVALID_INTERVAL: ScheduleError = ScheduleError::new(
+    "the schedule interval must be positive, finite, and fit in signed nanoseconds",
+);
 
 impl fmt::Display for ScheduleError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(
-            "the schedule interval must be positive, finite, and fit in signed nanoseconds",
-        )
+        match self {
+            Self::Invalid(message) => out.write_str(message),
+            Self::Io(kind) => kind.fmt(out),
+        }
     }
 }
 
@@ -24,7 +51,7 @@ pub struct Schedule {
 impl Schedule {
     fn new(interval: Duration) -> Result<Self, ScheduleError> {
         if interval.is_zero() || interval > Duration::from_nanos(i64::MAX as u64) {
-            return Err(ScheduleError);
+            return Err(INVALID_INTERVAL);
         }
         Ok(Self {
             interval,
@@ -54,12 +81,12 @@ impl Schedule {
 }
 
 pub fn every(seconds: f64) -> Result<Schedule, ScheduleError> {
-    Schedule::new(Duration::try_from_secs_f64(seconds).map_err(|_| ScheduleError)?)
+    Schedule::new(Duration::try_from_secs_f64(seconds).map_err(|_| INVALID_INTERVAL)?)
 }
 
 pub fn every_int(seconds: i64) -> Result<Schedule, ScheduleError> {
     Schedule::new(Duration::from_secs(
-        u64::try_from(seconds).map_err(|_| ScheduleError)?,
+        u64::try_from(seconds).map_err(|_| INVALID_INTERVAL)?,
     ))
 }
 

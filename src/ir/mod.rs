@@ -34,6 +34,13 @@ pub struct Program {
 
 #[derive(Clone)]
 pub struct CliApp {
+    pub commands: Vec<CliCommand>,
+}
+
+#[derive(Clone)]
+pub struct CliCommand {
+    pub name: String,
+    pub help: String,
     pub symbol: String,
     pub result: Type,
     pub parameters: Vec<CliParameter>,
@@ -43,7 +50,22 @@ pub struct CliApp {
 pub struct CliParameter {
     pub name: String,
     pub ty: Type,
+    pub scalar: Type,
+    pub choices: Vec<String>,
     pub default: Option<Literal>,
+    pub short: Option<char>,
+    pub help: String,
+    pub env: String,
+}
+
+impl CliParameter {
+    pub fn repeat(&self) -> bool {
+        matches!(self.ty, Type::Array(_))
+    }
+
+    pub fn option(&self) -> bool {
+        self.default.is_some() || self.repeat() || matches!(self.ty, Type::Option(_))
+    }
 }
 
 pub struct Statement {

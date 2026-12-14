@@ -151,6 +151,43 @@ impl Checker<'_> {
                 },
                 vec![self.library_mutable(timer, Type::Schedule, guaranteed)?],
             ),
+            (Planner, [] | [_]) => (
+                result(Atom::Planner, StdError::Schedule),
+                args.iter()
+                    .map(|value| self.library_text(value, guaranteed))
+                    .collect::<Result<_, _>>()?,
+            ),
+            (ScheduleInterval | ScheduleOnce, [planner, id, value]) => (
+                result(Atom::Void, StdError::Schedule),
+                vec![
+                    self.library_mutable(planner, Type::Planner, guaranteed)?,
+                    self.library_text(id, guaranteed)?,
+                    self.expect(value, Type::INT, guaranteed)?,
+                ],
+            ),
+            (ScheduleCron, [planner, id, rule] | [planner, id, rule, _]) => (
+                result(Atom::Void, StdError::Schedule),
+                vec![
+                    self.library_mutable(planner, Type::Planner, guaranteed)?,
+                    self.library_text(id, guaranteed)?,
+                    self.library_text(rule, guaranteed)?,
+                    match args.get(3) {
+                        Some(zone) => self.library_text(zone, guaranteed)?,
+                        None => {
+                            Expression::literal(position, Type::Str, Literal::Text("UTC".into()))
+                        }
+                    },
+                ],
+            ),
+            (ScheduleNext | ScheduleTake, [planner]) => (
+                result(Atom::ScheduledJob, StdError::Schedule),
+                vec![self.library_mutable(planner, Type::Planner, guaranteed)?],
+            ),
+            (ScheduleTimestamp, [text]) => (
+                result(Atom::Number(Number::I64), StdError::Schedule),
+                vec![self.library_text(text, guaranteed)?],
+            ),
+            (ScheduleTzVersion, []) => (Type::Str, Vec::new()),
             (Watch, [path] | [path, _]) => {
                 let recursive = match args.get(1) {
                     Some(value) => self.expect(value, Type::Bool, guaranteed)?,
@@ -173,6 +210,12 @@ impl Checker<'_> {
                 },
                 vec![self.expect(event, Type::WatchEvent, guaranteed)?],
             ),
+            (CliRegister | CliMetadata, _) => {
+                return Err(Diagnostic::new(
+                    position,
+                    "CLI declarations must be at the top level of _app",
+                ));
+            }
             (CliRun, []) => {
                 self.check_cli_app(position)?;
                 (Type::INT, Vec::new())

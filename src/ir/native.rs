@@ -109,9 +109,14 @@ builtins! {
     CheckedDiv => "math": "checked_div", Monotonic => "time": "monotonic_now",
     Wall => "time": "wall_now", Sleep => "time": "sleep", Random => "random": "random", TryRandom => "random": "try_random",
     ScheduleEvery => "schedule": "every", SchedulePending => "schedule": "pending",
-    ScheduleWait => "schedule": "wait", Watch => "watchsys": "watch",
+    ScheduleWait => "schedule": "wait",
+    Planner => "schedule": "planner", ScheduleInterval => "schedule": "add_interval",
+    ScheduleOnce => "schedule": "add_once", ScheduleCron => "schedule": "add_cron",
+    ScheduleNext => "schedule": "next", ScheduleTake => "schedule": "take",
+    ScheduleTimestamp => "schedule": "timestamp", ScheduleTzVersion => "schedule": "tz_version",
+     Watch => "watchsys": "watch",
     WatchPoll => "watchsys": "poll", WatchPath => "watchsys": "path",
-    WatchKind => "watchsys": "kind", CliRun => "cli": "run",
+    WatchKind => "watchsys": "kind", CliRun => "cli": "run", CliRegister => "cli": "command", CliMetadata => "cli": "option",
     Seeded => "random": "Rng.seeded", SeedRandom => "": "#method_random",
     SeedTryRandom => "": "#method_try_random",
 }
@@ -151,6 +156,11 @@ impl Native {
                 | Self::SeedTryRandom
                 | Self::SchedulePending
                 | Self::ScheduleWait
+                | Self::ScheduleInterval
+                | Self::ScheduleOnce
+                | Self::ScheduleCron
+                | Self::ScheduleNext
+                | Self::ScheduleTake
                 | Self::WatchPoll
         )
     }

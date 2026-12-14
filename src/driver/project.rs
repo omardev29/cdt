@@ -64,7 +64,7 @@ pub fn write(root: &Path, rust: &Emission, optimization: &str) -> io::Result<()>
             "\n[dependencies]\ncdelta-std = {{ path = \"cdelta-std\", default-features = false, features = [{features}] }}\n"
         );
         let lock = format!("{LOCK_HEADER}{STD_LOCK_PACKAGE}{APP_LOCK_PACKAGE}{APP_LOCK_DEPS}");
-        stdlib::write_into(&root.join("cdelta-std"))?;
+        stdlib::write_into(&root.join("cdelta-std"), &rust.std_modules)?;
         (dependency, lock)
     };
     fs::write(root.join("Cargo.lock"), lock)?;

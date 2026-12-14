@@ -22,6 +22,7 @@ use crate::{
 pub fn check(mut program: ast::Program) -> Result<ir::Program, Diagnostic> {
     let classes = classes::Classes::prepare(&program.classes, &mut program.functions)?;
     generics::check_templates(&program.functions)?;
+    let cli_declarations = cli_app::declarations(&mut program.functions);
     let mut checker = Checker {
         result: program.result,
         classes: &classes,
@@ -45,6 +46,7 @@ pub fn check(mut program: ast::Program) -> Result<ir::Program, Diagnostic> {
         module_initializers: true,
         entry: false,
         cli_app: None,
+        cli_declarations: &cli_declarations,
     };
     let (globals, _) = checker.statements(&program.globals, true)?;
     checker.module_initializers = false;
@@ -116,6 +118,7 @@ struct Checker<'a> {
     module_initializers: bool,
     entry: bool,
     cli_app: Option<ir::CliApp>,
+    cli_declarations: &'a [ast::Statement],
 }
 
 impl Checker<'_> {

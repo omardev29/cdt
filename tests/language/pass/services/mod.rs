@@ -63,3 +63,22 @@ fn watchsys_tracks_changes_and_advances_its_snapshot() {
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(run.stdout, b"true\ncreated\nmodified\ntrue\ntrue\n");
 }
+
+#[test]
+fn planner_skips_missed_jobs_without_state_and_waits_for_the_next_id() {
+    let n = Inputs::new("cron_planner").next(2, 500);
+    let case = Case::new(&format!(
+        "import std.schedule\nfunc main() -> void:\n\
+         \tauto planner = schedule.planner()?\n\
+         \tauto past = schedule.timestamp(\"2020-01-01T10:00:00Z\")?\n\
+         \tschedule.add_once(planner, \"past\", past)?\n\
+         \tmatch schedule.take(planner)?:\n\t\tcase Some(job: String):\n\t\t\tprintln(job)\n\t\tcase None:\n\t\t\tprintln(\"idle\")\n\
+         \tschedule.add_cron(planner, \"calendar\", \"0,15,30,45 0 * * 1-5\", \"Europe/Madrid\")?\n\
+         \tauto timer = schedule.planner()?\n\tschedule.add_interval(timer, \"tick-{n}\", 1)?\n\
+         \tmatch schedule.next(timer)?:\n\t\tcase Some(job: String):\n\t\t\tprintln(job)\n\t\tcase None:\n\t\t\tprintln(\"no job\")\n\
+         \tprintln(schedule.tz_version())\n"
+    ));
+    let run = case.build_and_run(false);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(run.stdout, format!("idle\ntick-{n}\n2026c\n").as_bytes());
+}

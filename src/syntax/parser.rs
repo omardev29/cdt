@@ -225,6 +225,7 @@ impl Parser {
                         | "Path"
                         | "Rng"
                         | "Schedule"
+                        | "Planner"
                         | "Watcher"
                         | "WatchEvent"
                         | "Variant"
@@ -257,6 +258,7 @@ impl Parser {
             "Path" => Ok(Type::Path),
             "Rng" => Ok(Type::Rng),
             "Schedule" => Ok(Type::Schedule),
+            "Planner" => Ok(Type::Planner),
             "Watcher" => Ok(Type::Watcher),
             "WatchEvent" => Ok(Type::WatchEvent),
             name if let Some(error) = crate::ir::StdError::from_name(name) => {
