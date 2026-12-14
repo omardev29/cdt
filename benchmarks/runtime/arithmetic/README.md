@@ -106,3 +106,21 @@ two Rust builds because the original Thin LTO setting targets LLVM.
 The C entry still uses the system GCC with `-flto`. The nightly's
 precompiled Rust standard library is reused. Keep these exploratory
 results separate from the pinned LLVM thresholds.
+
+Measured on the same AMD EPYC 9V74 with `rustc 1.102.0-nightly`
+(`a27f10be2`). The matching upstream libgccjit build was
+[`b2c0b1740db2`](https://github.com/rust-lang/gcc/releases/tag/master-b2c0b1740db2e3b574f99f3bea161257a3eb15d5).
+These are wall medians and observed ranges, in milliseconds.
+
+| Workload | C∆ via Rust GCC | Hand-written Rust via GCC | System C via GCC 14.2 |
+| --- | ---: | ---: | ---: |
+| 384 fixed iterations | 0.833 (0.793–1.107) | 0.836 (0.799–1.151) | 0.660 (0.619–1.099) |
+| 100 million fixed iterations | 188 (182–231) | 186 (183–249) | 189 (183–210) |
+| 100 million iterations read from stdin | 195 (182–270) | 191 (182–266) | 197 (183–211) |
+
+cdt still folds the 384-iteration workload before Rust codegen.
+For the stdin workload, disassembly shows one iteration per back edge
+in both Rust GCC binaries. Their instruction and register choices are
+slightly different, with no overflow branches in either hot loop.
+The observed ranges overlap throughout. Comparison with the pinned
+LLVM run also changes the Rust toolchain and LTO setting.
