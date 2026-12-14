@@ -23,3 +23,15 @@ jobs:
           persist-credentials: false
       - name: Run assigned tests
         run: bash .github/scripts/test-shard.sh "${{ matrix.shard }}" 10
+
+  arithmetic:
+    name: Linux arithmetic budgets
+    runs-on: ubuntu-latest
+    container: rust:1.100.1-trixie
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check arithmetic runtime budgets
+        run: bash .github/scripts/test-arithmetic.sh

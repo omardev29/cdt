@@ -27,7 +27,22 @@ includes executable startup and I/O, rotates language order, discards one
 warmup per binary, and verifies that all checksums agree. It reports 31
 samples for the small case and nine for each large case. The large-case
 CPU time is the child process's user plus system time reported by Bash.
-No timing threshold is enforced in CI.
+The Linux arithmetic budgets CI job uses the original nine wall medians
+below and fails if a new median exceeds its reference by more than 20%.
+Thresholds are exact. The unit test covers equality and either side of the
+limit. The timing check emits a separate GitHub Actions error for every
+workload and language that exceeds budget. Per-run extremes remain visible
+in the output.
+
+Run the same gate on Linux with the pinned Rust compiler and GCC 14:
+
+```sh
+bash .github/scripts/test-arithmetic.sh
+```
+
+The check uses one available logical CPU. Wall times are sensitive to
+hardware and contention. The ceilings stay fixed across machines and are
+never recalculated from recent runs.
 
 ## Why the shapes differ
 
@@ -70,3 +85,24 @@ GCC finishes it sooner on this machine with a differently generated
 loop. The ranges overlap for the runtime inputs, and the two LLVM hot
 loops match. The measurements do not establish a general advantage
 between the C∆ and Rust programs.
+
+## Experimental Rust GCC backend
+
+The ordinary cdt release uses rustc's LLVM backend. A separate local
+comparison can use `rustc_codegen_gcc` for both hand-written Rust and
+cdt's emitted Rust. It needs a compatible nightly with the
+`rustc-codegen-gcc` component and the matching patched `libgccjit.so`
+from the [upstream GCC builds](https://github.com/rust-lang/gcc/releases).
+Set the library path to the complete file name.
+
+```sh
+rustup toolchain install nightly-2026-12-14 --profile minimal --component rustc-codegen-gcc
+CDT_GCC_TOOLCHAIN=nightly-2026-12-14 CG_GCCJIT_LIBRARY_PATH=/absolute/path/libgccjit.so \
+  bash benchmarks/runtime/arithmetic/measure.sh
+```
+
+This comparison uses `-Zcodegen-backend=gcc` and disables LTO in the
+two Rust builds because the original Thin LTO setting targets LLVM.
+The C entry still uses the system GCC with `-flto`. The nightly's
+precompiled Rust standard library is reused. Keep these exploratory
+results separate from the pinned LLVM thresholds.
