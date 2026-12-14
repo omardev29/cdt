@@ -28,7 +28,7 @@ fn rejects_proven_integer_overflow_at_every_optimization_level() {
         format!("var maximum: int = 9223372036854775807\nprintln(maximum + {n})\n"),
         format!("var small: u8 = 255\nsmall += {n}\n"),
         "var minimum: int = -9223372036854775808\nprintln(-minimum)\n".into(),
-        "var minimum: i8 = -128\nprintln(abs(minimum))\n".into(),
+        "import std.math\nvar minimum: i8 = -128\nprintln(math.abs(minimum))\n".into(),
         "var minimum: int = -9223372036854775808\nprintln(minimum / -1)\n".into(),
         "var base: u64 = 10\nvar power: int = 20\nprintln(base ** power)\n".into(),
     ] {
