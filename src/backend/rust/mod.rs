@@ -19,10 +19,10 @@ pub struct Emission {
     pub source_map: SourceMap,
 }
 
-pub fn emit(
+pub fn emit<'a>(
     program: &Program,
     verbose: bool,
-    files: impl IntoIterator<Item = (usize, PathBuf)>,
+    files: impl IntoIterator<Item = (usize, PathBuf, &'a str)>,
 ) -> Emission {
     let mut emitter = Emitter {
         output: String::new(),
@@ -40,7 +40,7 @@ pub fn emit(
         line_number: 1,
         source_map: SourceMap::default(),
     };
-    emitter.source_map.set_files(files);
+    emitter.source_map.set_files(files, verbose);
     emitter.line(0, "#![forbid(unsafe_code)]");
     emitter.line(
         0,

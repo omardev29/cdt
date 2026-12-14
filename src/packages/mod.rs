@@ -62,10 +62,10 @@ impl Sources {
         })
     }
 
-    pub fn maps(&self) -> impl Iterator<Item = (usize, PathBuf)> + '_ {
+    pub fn maps(&self) -> impl Iterator<Item = (usize, PathBuf, &str)> + '_ {
         self.files
             .iter()
-            .map(|(offset, path, _)| (*offset, path.clone()))
+            .map(|(offset, path, source)| (*offset, path.clone(), source.as_str()))
     }
 }
 

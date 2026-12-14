@@ -4,7 +4,7 @@ fn traps_checked_overflow_in_release() {
     let mut inputs = Inputs::new("overflow");
     let increment = inputs.next(1, 10_000);
     let case = Case::new(&format!(
-        "var maximum: int = 9223372036854775807\nprintln(maximum + {increment})\n"
+        "func overflow(step: int) -> int:\n\treturn 9223372036854775807 + step\nprintln(overflow({increment}))\n"
     ));
     let output = case.build_and_run(true);
     assert_eq!(output.status.code(), Some(1));
@@ -62,7 +62,10 @@ fn keeps_shift_width_and_power_checks_in_release() {
             "invalid power exponent",
         ),
         (
-            format!("var base: i8 = {}\nprintln(base ** 3)\n", 6 + offset % 20),
+            format!(
+                "func cube(base: i8) -> i8:\n\treturn base ** 3\nprintln(cube({}))\n",
+                6 + offset % 20
+            ),
             "integer overflow",
         ),
     ] {

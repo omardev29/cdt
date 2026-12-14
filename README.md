@@ -35,6 +35,12 @@ cdt -R -verbose-rust examples/hello.cdt -o hello-rust
 cargo run --frozen --manifest-path hello-rust/Cargo.toml
 ```
 
+Verbose output annotates generated statements with their original C∆
+location and source line. Export applies cdt's selected optimization pass
+and writes the same optimization level into both Cargo profiles. Without
+an explicit level, cdt defaults to `-O0` for debug and `-O3` for release.
+Rust applies the Cargo profile when the exported project is built.
+
 The exported project includes a lockfile and a pinned source copy of `cdelta-std`. Builds and tests require no registry access once the Rust toolchain is installed.
 
 ## Features
@@ -49,7 +55,9 @@ The semantic checker produces typed, backend-independent IR. The scalar subset i
 
 **Source diagnostics.** cdt underlines the relevant token, suggests a likely spelling, and points to the declaration when a name has gone out of scope. The default report shows up to five distinct C∆ errors. Rust backend errors include the C∆ location when available. Set `CDT_BACKEND_TRACE=1` to see the full Cargo diagnostics with the same source mapping.
 
-**Replayable generated tests.** Set `CDT_TEST_SEED` to a decimal unsigned 64-bit integer to reproduce the same generated programs and expected values. Test cases derive independent streams by name, so test order does not affect a replay.
+**Replayable generated tests.** Set `CDT_TEST_SEED` to a decimal unsigned 64-bit integer to reproduce the same generated programs and expected values. Test cases derive independent streams by name, so test order does not affect a replay. The stress cases also vary nesting
+depth, branch shapes, loop bounds, and the length of generated programs.
+They compare Linux executables compiled at `-O0` and `-O3`.
 
 ## Tests
 
@@ -171,5 +179,6 @@ See the runnable [property](examples/classes/property.cdt) and
 checked scalar expressions and removes unreachable code and unused literal
 bindings. `-O2`, `-O3`, `-Os`, and `-Oz` also evaluate bounded deterministic
 loops and use proven ranges for fixed-array reads. Rust still receives its
-matching profile. I/O, typed errors, and runtime checks retain their
-observable behavior. [Reproduce the benchmarks](benchmarks/README.md)
+matching profile. The source checker reports a demonstrable integer
+overflow on an unconditional path even at `-O0`. The runtime still checks
+data-dependent arithmetic and paths the checker cannot establish. [Reproduce the benchmarks](benchmarks/README.md)

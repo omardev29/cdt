@@ -136,6 +136,13 @@ Ordinary numeric operands have the same type. A typed float operand can contextu
 
 Integer arithmetic is checked in every profile. Explicit modular operations such as `wrapping_add` and `wrapping_mul` wrap at the operand width. Checked library operations such as `checked_add` and `checked_div` return a result. Division truncates toward zero and a nonzero remainder has the dividend's sign. Directly negating the numeric literal for the minimum signed integer permits that minimum, for example `-9223372036854775808` for `int`. The corresponding positive literal is out of range. Negating a variable holding that minimum overflows.
 
+cdt diagnoses a provable integer overflow during source checking, independently
+of optimization level. The initial checker propagates known scalar values on
+straight-line and statically selected paths. It stops drawing conclusions
+when execution depends on an unmodeled effect or control-flow edge. Other
+operations retain their runtime checks. A checked operation returning a
+`Result` retains that result rather than becoming a compile-time error.
+
 The minimum signed value divided by `-1` overflows. Its remainder by `-1` is zero, including on a backend where the native remainder operator would fail. Integer division and remainder by zero are invalid. When the semantic rules establish a zero divisor and that the operation must be evaluated, cdt diagnoses the source. When this depends on execution, evaluation retains a fatal check. A semantically short-circuited operand does not trigger the diagnostic. Optimization levels do not change those rules.
 
 Power is right-associative. `2 ** 3 ** 2` is 512, and `-2 ** 2` is −4. The right operand admits a prefix. A signed or unsigned integer base requires a nonnegative integer exponent, retains the base type, and checks overflow. The full exponent must be checked before narrowing it or used directly in an exponentiation-by-squaring implementation. A floating base accepts a nonnegative integer or floating exponent. A known negative or NaN exponent is diagnosed during source checking, and encountering one at runtime is fatal. Supported floating powers follow the Rust operation, including its NaN and infinity result rules. `0 ** 0` yields one. A floating power may fold only when the target's semantics can be preserved.
@@ -538,7 +545,7 @@ This section specifies the planned cdt interface. The compilation host tested in
 | `--check` | Check C∆ and run backend type checking without linking. |
 | `--locked` | Require the selected resolution to already be represented by the appropriate lockfiles. |
 | `-R` | Emit a buildable Rust project with manifest, sources, adapters, and source map, then stop. |
-| `-verbose-rust` | With `-R`, include source locations, lowering decisions, inferred shared storage, and meaningful simplifications. |
+| `-verbose-rust` | With `-R`, include source locations with the corresponding original source lines, lowering decisions, inferred shared storage, and meaningful simplifications. |
 | `--deny-unsafe` | Reject detected unsafe code and incomplete inspection under the policy below. |
 | `--verify=kani` | Invoke the optional Kani extension and report evidence and limits. |
 

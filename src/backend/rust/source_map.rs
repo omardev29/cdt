@@ -8,7 +8,7 @@ use crate::diagnostics::Position;
 #[derive(Default)]
 pub struct SourceMap {
     positions: Vec<(usize, Position)>,
-    files: Vec<(usize, PathBuf)>,
+    files: Vec<(usize, PathBuf, Vec<String>)>,
 }
 
 impl SourceMap {
@@ -16,25 +16,53 @@ impl SourceMap {
         self.positions.push((generated_line, source));
     }
 
-    pub(super) fn set_files(&mut self, files: impl IntoIterator<Item = (usize, PathBuf)>) {
-        self.files = files.into_iter().collect();
+    pub(super) fn set_files<'a>(
+        &mut self,
+        files: impl IntoIterator<Item = (usize, PathBuf, &'a str)>,
+        verbose: bool,
+    ) {
+        self.files = files
+            .into_iter()
+            .map(|(offset, path, text)| {
+                let lines = if verbose {
+                    text.lines().map(str::to_owned).collect()
+                } else {
+                    Vec::new()
+                };
+                (offset, path, lines)
+            })
+            .collect();
     }
 
     pub(super) fn annotation(&self, position: Position) -> String {
         let (file, line) = self.original(position, Path::new(""));
-        if self.files.len() > 1 {
-            format!("{}:{line}:{}", file.display(), position.column)
+        let mut annotation = if self.files.len() > 1 {
+            format!(
+                "{}:{line}:{}",
+                comment_text(&file.to_string_lossy()),
+                position.column
+            )
         } else {
             format!("{line}:{}", position.column)
+        };
+        if let Some((offset, _, text)) = self.file(position)
+            && let Some(source) = text.get(position.line - offset - 1)
+        {
+            write!(annotation, " | {}", comment_text(source)).unwrap();
         }
+        annotation
     }
 
-    fn original<'a>(&'a self, position: Position, default: &'a Path) -> (&'a Path, usize) {
+    fn file(&self, position: Position) -> Option<&(usize, PathBuf, Vec<String>)> {
         self.files
             .iter()
             .rev()
-            .find(|(offset, _)| *offset < position.line)
-            .map_or((default, position.line), |(offset, path)| {
+            .find(|(offset, _, _)| *offset < position.line)
+    }
+
+    fn original<'a>(&'a self, position: Position, default: &'a Path) -> (&'a Path, usize) {
+        self.file(position)
+            .map_or((default, position.line), |(offset, path, _)| {
                 (path, position.line - offset)
             })
     }
@@ -138,6 +166,20 @@ impl SourceMap {
         .unwrap();
         report
     }
+}
+
+fn comment_text(text: &str) -> String {
+    let mut output = String::new();
+    for ch in text.chars() {
+        if (ch.is_control() && ch != '\t')
+            || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            output.extend(ch.escape_unicode());
+        } else {
+            output.push(ch);
+        }
+    }
+    output
 }
 
 #[cfg(test)]

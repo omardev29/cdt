@@ -70,14 +70,16 @@ pub fn check(mut program: ast::Program) -> Result<ir::Program, Diagnostic> {
     effects::infer(&mut functions);
     ownership::check(&mut functions, &globals, &mut body)?;
     classes.check_contracts(&program.functions, &functions)?;
-    Ok(ir::Program {
+    let program = ir::Program {
         result: program.result,
         globals,
         functions,
         enums: enums::lower(&program.enums),
         classes: classes.ir(),
         body,
-    })
+    };
+    crate::optimize::overflow(&program)?;
+    Ok(program)
 }
 
 #[derive(Clone)]

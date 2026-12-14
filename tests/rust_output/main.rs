@@ -227,3 +227,62 @@ fn optional_range_analysis_proves_fixed_array_reads() {
     assert!(!folded.contains("array or slice index is out of bounds"));
     assert!(folded.contains("as usize") && folded.contains("cdt_loop_"));
 }
+
+#[test]
+fn verbose_rust_quotes_original_lines_from_the_entry_and_imports() {
+    let entry =
+        "import support\nfunc main() -> void:\n\tprintln(support.answer()) // Original entry\n";
+    let case = Case::new(entry);
+    std::fs::write(
+        case.path("support.cdt"),
+        "func answer() -> int:\n\treturn 42 // Original module\n",
+    )
+    .unwrap();
+    let output = case.cdt(&["-R", "-verbose-rust", "-o", "rust", "program.cdt"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rust = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
+    assert!(rust.contains("program.cdt:3:2 | \tprintln(support.answer()) // Original entry"));
+    assert!(rust.contains("support.cdt:2:2 | \treturn 42 // Original module"));
+}
+
+#[test]
+fn named_while_limits_obey_cdt_and_cargo_optimization_profiles() {
+    let n = Inputs::new("named_while_limit").next(5, 24);
+    let sample = format!(
+        "auto limit = {n}\nauto index = 0\nauto total = 0\nwhile index < limit:\n\ttotal += index\n\tindex += 1\nprintln(total)\n"
+    );
+    let case = Case::new(&sample);
+    for (directory, level) in [("default", None), ("optimized", Some("-O3"))] {
+        let mut arguments = vec!["--script", "-R", "-o", directory, "program.cdt"];
+        arguments.extend(level);
+        let output = case.cdt(&arguments);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let read = |profile: &str, file: &str| {
+        std::fs::read_to_string(case.path(&format!("{profile}/{file}"))).unwrap()
+    };
+    let plain = read("default", "src/main.rs");
+    let optimized = read("optimized", "src/main.rs");
+    assert!(plain.contains("while") && plain.contains("checked_add"));
+    assert!(!optimized.contains("while") && !optimized.contains("checked_add"));
+    assert!(optimized.contains(&format!("{}_i64", n * (n - 1) / 2)));
+    for (directory, level) in [("default", 0), ("optimized", 3)] {
+        let project = read(directory, "Cargo.toml");
+        assert!(project.contains(&format!("[profile.dev]\nopt-level = {level}")));
+        assert!(project.contains(&format!("[profile.release]\nopt-level = {level}")));
+    }
+}
+
+#[test]
+fn retains_while_loops_that_exceed_the_cdt_evaluation_budget() {
+    let case = Case::new(
+        "auto limit = 5000\nauto position = 0\nwhile position < limit:\n\tposition += 1\nprintln(position)\n",
+    );
+    let output = case.cdt(&["--script", "-R", "-O3", "-o", "rust", "program.cdt"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rust = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
+    assert!(rust.contains("while") && rust.contains("checked_add"));
+    let run = cargo_project(&case.path("rust"));
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(run.stdout, b"5000\n");
+}

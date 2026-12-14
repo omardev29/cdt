@@ -278,3 +278,5 @@ mod library;
 mod classes;
 
 mod optimization;
+
+mod stress;
