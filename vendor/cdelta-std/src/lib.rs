@@ -24,3 +24,10 @@ fn parse_finite_float(text: &str) -> Option<f64> {
     let value: f64 = text.trim().parse().ok()?;
     value.is_finite().then_some(value)
 }
+
+#[cfg(feature = "cli")]
+pub mod cli;
+#[cfg(feature = "schedule")]
+pub mod schedule;
+#[cfg(feature = "watchsys")]
+pub mod watchsys;

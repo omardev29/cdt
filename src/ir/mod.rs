@@ -29,6 +29,21 @@ pub struct Program {
     pub enums: Vec<Enumeration>,
     pub classes: Vec<Class>,
     pub body: Vec<Statement>,
+    pub cli_app: Option<CliApp>,
+}
+
+#[derive(Clone)]
+pub struct CliApp {
+    pub symbol: String,
+    pub result: Type,
+    pub parameters: Vec<CliParameter>,
+}
+
+#[derive(Clone)]
+pub struct CliParameter {
+    pub name: String,
+    pub ty: Type,
+    pub default: Option<Literal>,
 }
 
 pub struct Statement {

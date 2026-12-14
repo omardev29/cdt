@@ -9,10 +9,12 @@ pub enum StdError {
     Math,
     Random,
     Time,
+    Schedule,
+    Watch,
 }
 
 impl StdError {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Io,
         Self::Input,
         Self::Parse,
@@ -20,6 +22,8 @@ impl StdError {
         Self::Math,
         Self::Random,
         Self::Time,
+        Self::Schedule,
+        Self::Watch,
     ];
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -35,6 +39,8 @@ impl StdError {
             Self::Math => "MathError",
             Self::Random => "RandomError",
             Self::Time => "TimeError",
+            Self::Schedule => "ScheduleError",
+            Self::Watch => "WatchError",
         }
     }
 
@@ -46,6 +52,8 @@ impl StdError {
             Self::Math => "math",
             Self::Random => "random",
             Self::Time => "time",
+            Self::Schedule => "schedule",
+            Self::Watch => "watchsys",
         }
     }
 }
@@ -85,6 +93,7 @@ macro_rules! builtins {
 }
 
 builtins! {
+    NonEmpty => "": "#non_empty",
     Print => "console": "print", Println => "console": "println", Input => "console": "input",
     ParseInt => "text": "parse_int", ParseFloat => "text": "parse_float",
     Trim => "text": "trim", Split => "text": "split", LenBytes => "text": "len_bytes",
@@ -99,6 +108,10 @@ builtins! {
     CheckedAdd => "math": "checked_add", CheckedMul => "math": "checked_mul",
     CheckedDiv => "math": "checked_div", Monotonic => "time": "monotonic_now",
     Wall => "time": "wall_now", Sleep => "time": "sleep", Random => "random": "random", TryRandom => "random": "try_random",
+    ScheduleEvery => "schedule": "every", SchedulePending => "schedule": "pending",
+    ScheduleWait => "schedule": "wait", Watch => "watchsys": "watch",
+    WatchPoll => "watchsys": "poll", WatchPath => "watchsys": "path",
+    WatchKind => "watchsys": "kind", CliRun => "cli": "run",
     Seeded => "random": "Rng.seeded", SeedRandom => "": "#method_random",
     SeedTryRandom => "": "#method_try_random",
 }
@@ -132,7 +145,13 @@ impl Native {
     pub fn modifies_first(self) -> bool {
         matches!(
             self,
-            Self::FileRead | Self::FileWrite | Self::SeedRandom | Self::SeedTryRandom
+            Self::FileRead
+                | Self::FileWrite
+                | Self::SeedRandom
+                | Self::SeedTryRandom
+                | Self::SchedulePending
+                | Self::ScheduleWait
+                | Self::WatchPoll
         )
     }
 }

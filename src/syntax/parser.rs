@@ -224,6 +224,9 @@ impl Parser {
                     "File"
                         | "Path"
                         | "Rng"
+                        | "Schedule"
+                        | "Watcher"
+                        | "WatchEvent"
                         | "Variant"
                         | "Range"
                         | "bool"
@@ -253,6 +256,9 @@ impl Parser {
             "File" => Ok(Type::File),
             "Path" => Ok(Type::Path),
             "Rng" => Ok(Type::Rng),
+            "Schedule" => Ok(Type::Schedule),
+            "Watcher" => Ok(Type::Watcher),
+            "WatchEvent" => Ok(Type::WatchEvent),
             name if let Some(error) = crate::ir::StdError::from_name(name) => {
                 Ok(Type::StdError(error))
             }

@@ -76,7 +76,10 @@ fn diagnoses_invalid_input_before_producing_an_artifact() {
     for (source, expected) in [
         ("var number = 2\n", "expected a type annotation"),
         ("var number: bool = 2\n", "expected bool, found int"),
-        ("if 2:\n\tprintln(1)\n", "expected bool, found int"),
+        (
+            "if input(\"\", int):\n\tprintln(1)\n",
+            "expected bool, a number, a string, or an array",
+        ),
         (
             "const value: int = 2\nvalue = 3\n",
             "cannot assign to const",
@@ -208,3 +211,5 @@ fn checks_numeric_types_and_constant_requirements_before_rust_emission() {
 }
 
 mod diagnostics;
+
+mod native_app;

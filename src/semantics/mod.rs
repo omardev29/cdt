@@ -1,4 +1,5 @@
 mod classes;
+mod cli_app;
 mod collections;
 pub(crate) mod constants;
 mod effects;
@@ -43,6 +44,7 @@ pub fn check(mut program: ast::Program) -> Result<ir::Program, Diagnostic> {
         substitutions: Vec::new(),
         module_initializers: true,
         entry: false,
+        cli_app: None,
     };
     let (globals, _) = checker.statements(&program.globals, true)?;
     checker.module_initializers = false;
@@ -77,6 +79,7 @@ pub fn check(mut program: ast::Program) -> Result<ir::Program, Diagnostic> {
         enums: enums::lower(&program.enums),
         classes: classes.ir(),
         body,
+        cli_app: checker.cli_app,
     };
     crate::optimize::overflow(&program)?;
     Ok(program)
@@ -112,6 +115,7 @@ struct Checker<'a> {
     substitutions: Vec<Type>,
     module_initializers: bool,
     entry: bool,
+    cli_app: Option<ir::CliApp>,
 }
 
 impl Checker<'_> {
@@ -357,7 +361,7 @@ impl Checker<'_> {
                 let outer = self.present_refs.clone();
                 let mut preserved = outer.clone();
                 for (source, body) in arms {
-                    let condition = self.expect(source, Type::Bool, next_is_guaranteed)?;
+                    let condition = self.condition(source, next_is_guaranteed)?;
                     let known = constants::boolean(&condition);
                     let before_arm = self.present_refs.clone();
                     self.mark_present(source, true);
@@ -383,7 +387,7 @@ impl Checker<'_> {
                 self.invalidate_loop_refs(body);
                 let before_loop = self.present_refs.clone();
                 let source = condition;
-                let condition = self.expect(source, Type::Bool, guaranteed)?;
+                let condition = self.condition(source, guaranteed)?;
                 self.mark_present(source, true);
                 self.loops += 1;
                 let (body, _) = self.block(

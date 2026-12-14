@@ -51,14 +51,18 @@ impl Emitter {
             ReadText | ReadBytes | Exists | WriteText | Open | WriteBytes | FileRead
             | FileWrite | Path => "files",
             Monotonic | Wall | Sleep => "time",
+            ScheduleEvery | SchedulePending | ScheduleWait => "schedule",
+            Watch | WatchPoll | WatchPath | WatchKind => "watchsys",
+            CliRun => "cli",
             Seeded | Random | TryRandom | SeedRandom | SeedTryRandom => "random",
             CheckedAdd | CheckedDiv | CheckedMul => "math",
-            Abs | Sqrt | Round | Trunc | Min | Max | Clamp => "",
+            NonEmpty | Abs | Sqrt | Round | Trunc | Min | Max | Clamp => "",
         };
         if !module.is_empty() {
             self.std_modules.insert(module);
         }
         match op {
+            NonEmpty => format!("!({}).is_empty()", raw[0]),
             Print | Println => {
                 let function = match stream {
                     OutputStream::Stdout => "write_stdout",
@@ -98,6 +102,18 @@ impl Emitter {
             FileWrite => format!("cdelta_std::files::write(&mut ({}), {})", raw[0], bytes(1)),
             Path => format!("cdelta_std::files::PathBuf::from({})", text(0)),
             Monotonic | Wall => format!("cdelta_std::time::{name}()"),
+            ScheduleEvery => {
+                let function = if values[0].ty == Type::INT {
+                    "every_int"
+                } else {
+                    "every"
+                };
+                format!("cdelta_std::schedule::{function}({})", raw[0])
+            }
+            SchedulePending | ScheduleWait | WatchPoll => format!("({}).{name}()", raw[0]),
+            Watch => format!("cdelta_std::watchsys::watch({}, {})", path(0), raw[1]),
+            WatchPath | WatchKind => format!("({}).{name}()", raw[0]),
+            CliRun => "cdt_cli_run()".into(),
             Sleep => {
                 let function = if values[0].ty == Type::INT {
                     "sleep_int"

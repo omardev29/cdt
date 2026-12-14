@@ -326,3 +326,34 @@ fn exports_only_the_runtime_modules_referenced_by_rust() {
         assert!(run.status.success(), "{source}\n{}", stderr(&run));
     }
 }
+
+#[test]
+fn exports_each_optional_service_with_its_own_cargo_feature() {
+    for (feature, source) in [
+        (
+            "schedule",
+            "import std.schedule\nfunc main() -> void:\n\tauto timer = schedule.every(0.001)?\n\tschedule.wait(timer)\n",
+        ),
+        (
+            "watchsys",
+            "import std.watchsys\nfunc main() -> void:\n\tauto watcher = watchsys.watch(\".\")?\n\tauto changes = watchsys.poll(watcher)?\n",
+        ),
+        (
+            "cli",
+            "import std.cli\nfunc _app(flag: bool = false) -> void:\n\treturn\nfunc main() -> int:\n\treturn cli.run()\n",
+        ),
+    ] {
+        let case = Case::new(source);
+        let export = case.cdt(&["-R", "-o", "rust", "program.cdt"]);
+        assert!(export.status.success(), "{source}\n{}", stderr(&export));
+        let manifest = std::fs::read_to_string(case.path("rust/Cargo.toml")).unwrap();
+        assert!(
+            manifest.contains(&format!(
+                "default-features = false, features = [{feature:?}]"
+            )),
+            "{manifest}"
+        );
+        let run = cargo_project(&case.path("rust"));
+        assert!(run.status.success(), "{source}\n{}", stderr(&run));
+    }
+}

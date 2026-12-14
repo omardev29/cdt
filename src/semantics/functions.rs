@@ -294,6 +294,7 @@ impl<'a> Checker<'a> {
                     function.position,
                     trial.pending,
                     trial.dynamic_calls,
+                    trial.cli_app,
                 )),
                 Err(error) if first_failure.is_none() => first_failure = Some(error),
                 Err(_) => {}
@@ -307,11 +308,13 @@ impl<'a> Checker<'a> {
                     .with_note(viable[1].3, "equally ranked candidate"),
             );
         }
-        if let Some((_, expression, counter, _, pending, dynamic_calls)) = viable.into_iter().next()
+        if let Some((_, expression, counter, _, pending, dynamic_calls, cli_app)) =
+            viable.into_iter().next()
         {
             self.next_symbol = counter;
             self.pending = pending;
             self.dynamic_calls = dynamic_calls;
+            self.cli_app = cli_app;
             Ok(expression)
         } else {
             let error = first_failure.unwrap();
@@ -327,7 +330,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn default_argument(
+    pub(super) fn default_argument(
         &self,
         source: &ast::Expression,
         ty: Type,

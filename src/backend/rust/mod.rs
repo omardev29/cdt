@@ -1,3 +1,4 @@
+mod cli_app;
 mod collections;
 mod expression;
 mod flow;
@@ -100,6 +101,11 @@ pub fn emit<'a>(
     emitter.enums(program);
     emitter.functions(program);
     emitter.entry(program);
+    if emitter.std_modules.contains("cli")
+        && let Some(app) = &program.cli_app
+    {
+        emitter.cli_app(app);
+    }
     emitter.errors(program);
     if emitter.fatal {
         emitter.output.push_str(concat!(
@@ -138,6 +144,8 @@ impl Emitter {
             Type::StdError(error) => error.module(),
             Type::File | Type::Path => "files",
             Type::Rng => "random",
+            Type::Schedule => "schedule",
+            Type::Watcher | Type::WatchEvent => "watchsys",
             Type::Dictionary(..) => "collections",
             _ => "",
         };
@@ -155,6 +163,9 @@ impl Emitter {
             Type::File => "cdelta_std::files::File".into(),
             Type::Path => "cdelta_std::files::PathBuf".into(),
             Type::Rng => "cdelta_std::random::Rng".into(),
+            Type::Schedule => "cdelta_std::schedule::Schedule".into(),
+            Type::Watcher => "cdelta_std::watchsys::Watcher".into(),
+            Type::WatchEvent => "cdelta_std::watchsys::WatchEvent".into(),
             Type::TextSplit => "_".into(),
             Type::ConversionError | Type::BoundsError => "&str".into(),
             Type::Error => "CdtError".into(),

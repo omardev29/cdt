@@ -70,7 +70,7 @@ func main() -> void:
 	println(next)
 ```
 
-`if`, `elif`, and `else` execute the first applicable branch. Conditions require `bool`. `while` checks its condition before each iteration. `break` and `continue` affect the innermost loop. A conditional expression is `result if condition else alternative`. Its branches agree in type, and only the selected branch evaluates. `return` ends a function. A non-`void` function returns a value or leaves through an inferred error path.
+`if`, `elif`, and `else` execute the first applicable branch. Conditions use the truth-value rules below. `while` checks its condition before each iteration. `break` and `continue` affect the innermost loop. A conditional expression is `result if condition else alternative`. Its branches agree in type, and only the selected branch evaluates. `return` ends a function. A non-`void` function returns a value or leaves through an inferred error path.
 
 C∆ files use `.cdt`. A normal executable requires a `main` function. `--script` wraps top-level statements in a generated entry point and conflicts with an explicit `main`. Both forms can have declarations. Importable modules contain declarations. `main` returns `void` for exit status zero or `int` in the range 0–255. An uncaught propagated C∆ error produces a diagnostic on stderr and status 1.
 
@@ -124,7 +124,16 @@ Exponentiation associates to the right, and the conditional associates to the ri
 
 ### Boolean operators
 
-All Boolean operands have type `bool`. `not` negates its operand. `and` evaluates its right operand only if the left is true. `or` and `nor` evaluate it only if the left is false. `nor` is the negation of `or`. `xor` tests inequality and `xnor` tests equality, with both operands evaluated left to right. `a nor b nor c` means `(a nor b) nor c`. Use `not (a or b or c)` for the negation of a three-term disjunction.
+`if`, `elif`, conditional expressions, `while`, `not`, `and`, and `or` accept these operand types for truth testing:
+
+| Operand type | True when |
+| --- | --- |
+| `bool` | The value is `true`. |
+| Integer or float | The value is strictly greater than zero. NaN, negative values, and either signed zero are false. |
+| `str` or `String` | The string is nonempty. |
+| `Array[T]` or a fixed array | The array contains at least one element. |
+
+Other types, including `Result`, `Option`, slices and dictionaries, require an explicit Boolean test. Truth testing evaluates the operand once and reads it without transferring ownership. `not`, `and` and `or` produce `bool`. `and` evaluates its right operand only if the left is true. `or` evaluates it only if the left is false. `nor`, `xor`, and `xnor` take `bool` operands. `nor` evaluates its right operand only if the left is false. `nor` is the negation of `or`. `xor` tests inequality and `xnor` tests equality, with both operands evaluated left to right. `a nor b nor c` means `(a nor b) nor c`. Use `not (a or b or c)` for the negation of a three-term disjunction.
 
 Boolean values support equality. Ordering requires an orderable type, so both `false < true` and `false < 1` are invalid. There is no implicit Boolean-to-integer conversion.
 
@@ -386,12 +395,25 @@ The library is linked according to use. Its names, results, effects, and ownersh
 | `std.fs` | `Path`, `read_text`, `write_text`, `read_bytes`, `open` | `std::path`, `std::fs` |
 | `std.time` | `Duration`, `monotonic_now`, `wall_now`, `sleep` | `Duration`, `Instant`, `SystemTime` |
 | `std.random` | `try_random` and a reproducible local generator | Random backend adapter |
+| `std.schedule` | `every`, `pending`, `wait` | Monotonic interval timers |
+| `std.watchsys` | `watch`, `poll`, `kind`, `path` | Filesystem metadata snapshots |
+| `std.cli` | `run` and a typed `_app` | Native process arguments |
 
 ### Prelude and namespace imports
 
 Only prelude names are in scope implicitly. `import std` and `import std.*` bind the standard library as the `std` namespace, so a call to `abs` is written `std.math.abs(value)`. `import std.math` gives `math.abs(value)`. With `import std.math as m`, write `m.abs(value)`. An explicit member import such as `import std.math.abs` binds `abs` directly. A `.*` suffix retains the module namespace. The `as *` form is invalid for standard modules. Imports are local to the source file.
 
 A namespace import has no runtime effect. In cdt, native signatures are resolved from a built-in catalog, and the Rust backend enables only the runtime modules referenced by emitted code. An operation lowered directly to primitive Rust, such as `math.abs`, needs no runtime math module. If the generated program references no C∆ runtime modules, it has no dependency on `cdelta-std`.
+
+### Scheduling, file watches, and command-line apps
+
+`schedule.every(seconds)` returns `Result[Schedule, ScheduleError]`. The interval is a positive, finite `int` or `float` in seconds, rounded to nanoseconds and bounded by the signed 64-bit nanosecond range. `schedule.pending(timer)` returns true once when a tick is due and advances the timer. `schedule.wait(timer)` blocks the calling thread until a tick is due and consumes that tick. A tick restarts the interval from the time it is consumed, so overdue ticks coalesce. Each timer has its own monotonic clock state. Programs run their jobs after a successful check or wait.
+
+`watchsys.watch(path, recursive)` captures a baseline and returns `Result[Watcher, WatchError]`. Pass a `Path`, `str`, or `String` and optionally a Boolean recursion flag that defaults to false. A file can be watched before it exists. A directory includes its immediate entries and can include descendants. `watchsys.poll(watcher)` returns `Result[Array[WatchEvent], WatchError]` and advances the baseline on success. A changed path has kind `"created"`, `"modified"`, or `"deleted"` from `watchsys.kind(event)`. `watchsys.path(event)` returns the absolute path as a UTF-8 `String`. The watcher compares entry type, file size, and available modification timestamps and returns events in path order. Renames appear as deletion and creation. Polling observes snapshots, so transient changes between polls may be missed. Symbolic links are observed as entries. The poll operation performs no background work.
+
+`std.cli.run()` is called from the executable entry point and dispatches to a single non-generic `_app` function declared in the same file. Required parameters are positional. Parameters with static defaults are named options and underscores in their names become hyphens. Supported arguments include numeric types, `bool`, `str`, and positional `String`. For Boolean options, `--flag` means true and `--flag=false` selects false. Other options accept `--name value` or `--name=value`. `--` ends option parsing. `--help` and `-h` show usage and return 0 without invoking `_app`. Invalid or missing arguments report a diagnostic and return 2. A successful `void` app returns 0, an `int` result supplies the status, and a propagated error reports its message and returns 1. Use `return cli.run()` in an `int`-returning `main`.
+
+The three services use independent runtime modules. Generated projects enable only the modules referenced by emitted code.
 
 ### Shared implementation across backends
 

@@ -128,15 +128,54 @@ impl Checker<'_> {
                 (result(ty, StdError::File), vec![file, argument])
             }
             (Monotonic | Wall, []) => (Type::INT, Vec::new()),
-            (Sleep, [seconds]) => {
+            (Sleep | ScheduleEvery, [seconds]) => {
                 let seconds = self.expression(seconds, None, guaranteed)?;
                 if !matches!(seconds.ty, Type::INT | Type::Number(Number::F64)) {
                     return Err(Diagnostic::new(
                         seconds.position,
-                        "sleep requires int or float seconds",
+                        format!("{} requires int or float seconds", operation.names().1),
                     ));
                 }
-                (result(Atom::Void, StdError::Time), vec![seconds])
+                let ty = if operation == Sleep {
+                    result(Atom::Void, StdError::Time)
+                } else {
+                    result(Atom::Schedule, StdError::Schedule)
+                };
+                (ty, vec![seconds])
+            }
+            (SchedulePending | ScheduleWait, [timer]) => (
+                if operation == SchedulePending {
+                    Type::Bool
+                } else {
+                    Type::Void
+                },
+                vec![self.library_mutable(timer, Type::Schedule, guaranteed)?],
+            ),
+            (Watch, [path] | [path, _]) => {
+                let recursive = match args.get(1) {
+                    Some(value) => self.expect(value, Type::Bool, guaranteed)?,
+                    None => Expression::literal(position, Type::Bool, Literal::Boolean(false)),
+                };
+                (
+                    result(Atom::Watcher, StdError::Watch),
+                    vec![self.library_path(path, guaranteed)?, recursive],
+                )
+            }
+            (WatchPoll, [watcher]) => (
+                result(Atom::WatchEvents, StdError::Watch),
+                vec![self.library_mutable(watcher, Type::Watcher, guaranteed)?],
+            ),
+            (WatchPath | WatchKind, [event]) => (
+                if operation == WatchPath {
+                    Type::String
+                } else {
+                    Type::Str
+                },
+                vec![self.expect(event, Type::WatchEvent, guaranteed)?],
+            ),
+            (CliRun, []) => {
+                self.check_cli_app(position)?;
+                (Type::INT, Vec::new())
             }
             (Seeded, [seed]) => (
                 Type::Rng,

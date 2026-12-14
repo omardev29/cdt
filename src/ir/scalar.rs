@@ -121,6 +121,9 @@ pub enum Type {
     File,
     Path,
     Rng,
+    Schedule,
+    Watcher,
+    WatchEvent,
     TextSplit,
     Number(Number),
     Bool,
@@ -174,6 +177,9 @@ impl fmt::Display for Type {
             Self::File => out.write_str("File"),
             Self::Path => out.write_str("Path"),
             Self::Rng => out.write_str("Rng"),
+            Self::Schedule => out.write_str("Schedule"),
+            Self::Watcher => out.write_str("Watcher"),
+            Self::WatchEvent => out.write_str("WatchEvent"),
             Self::TextSplit => out.write_str("text split iterator"),
             Self::Void => out.write_str("void"),
             Self::Conversion(number) => write!(out, "Result[{number}, ConversionError]"),
@@ -266,7 +272,11 @@ pub enum Atom {
     File,
     Path,
     Rng,
+    Schedule,
+    Watcher,
+    WatchEvent,
     Bytes,
+    WatchEvents,
     Enum(usize),
     Class(usize),
     Generic(usize),
@@ -299,7 +309,11 @@ impl Atom {
             Self::File => Type::File,
             Self::Path => Type::Path,
             Self::Rng => Type::Rng,
+            Self::Schedule => Type::Schedule,
+            Self::Watcher => Type::Watcher,
+            Self::WatchEvent => Type::WatchEvent,
             Self::Bytes => Type::Array(Self::Number(Number::U8)),
+            Self::WatchEvents => Type::Array(Self::WatchEvent),
             Self::Void => Type::Void,
         }
     }
@@ -329,7 +343,11 @@ impl Type {
             Self::File => Atom::File,
             Self::Path => Atom::Path,
             Self::Rng => Atom::Rng,
+            Self::Schedule => Atom::Schedule,
+            Self::Watcher => Atom::Watcher,
+            Self::WatchEvent => Atom::WatchEvent,
             Self::Array(Atom::Number(Number::U8)) => Atom::Bytes,
+            Self::Array(Atom::WatchEvent) => Atom::WatchEvents,
             Self::Void => Atom::Void,
             _ => return None,
         })
@@ -347,6 +365,9 @@ impl Type {
                 | Self::File
                 | Self::Path
                 | Self::Rng
+                | Self::Schedule
+                | Self::Watcher
+                | Self::WatchEvent
                 | Self::Class(_)
         )
     }
@@ -372,6 +393,9 @@ impl Type {
             | Self::Error
             | Self::File
             | Self::Rng
+            | Self::Schedule
+            | Self::Watcher
+            | Self::WatchEvent
             | Self::TextSplit
             | Self::Void
             | Self::Conversion(_) => false,

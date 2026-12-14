@@ -56,6 +56,7 @@ impl Emitter {
             {
                 format!("({lookup}).as_str()")
             }
+            Type::WatchEvent => format!("({lookup}).clone()"),
             Type::VariantView => format!("({lookup}).as_ref()"),
             _ => format!("*({lookup})"),
         }
@@ -63,14 +64,28 @@ impl Emitter {
 
     pub(super) fn collection(&mut self, owner: &Expression, op: Op, args: &[Expression]) -> String {
         let dictionary = matches!(owner.ty, Type::Dictionary(..));
+        let get_copy = if matches!(
+            owner.ty,
+            Type::Array(Atom::WatchEvent)
+                | Type::Slice(Atom::WatchEvent)
+                | Type::WritableSlice(Atom::WatchEvent)
+                | Type::Dictionary(_, Atom::WatchEvent)
+        ) {
+            "cloned"
+        } else {
+            "copied"
+        };
         let owner = self.expression(owner);
         let argument = |this: &mut Self, index| this.expression(&args[index]);
         match op {
             Op::Get if dictionary => {
-                format!("({owner}).get({}).copied()", self.collection_key(&args[0]))
+                format!(
+                    "({owner}).get({}).{get_copy}()",
+                    self.collection_key(&args[0])
+                )
             }
             Op::Get => format!(
-                "({owner}).get(usize::try_from({}).unwrap_or(usize::MAX)).copied()",
+                "({owner}).get(usize::try_from({}).unwrap_or(usize::MAX)).{get_copy}()",
                 argument(self, 0)
             ),
             Op::Push => format!("({owner}).push({})", argument(self, 0)),
@@ -108,6 +123,7 @@ impl Emitter {
         let map = match item {
             Atom::String => ".map(String::as_str)",
             Atom::Variant => ".map(Box::as_ref)",
+            Atom::WatchEvent => ".cloned()",
             _ => ".copied()",
         };
         Some((iterator, map))

@@ -10,7 +10,7 @@ Each budget allows up to 8% above its fixed baseline.
 | [Hello world](../../examples/hello.cdt) | 282,424 | 305,017 | 315,912 |
 | [Console and file I/O](../../examples/files/text_round_trip.cdt) | 286,752 | 309,692 | 322,328 |
 | [Console, text, and checked math](../../tests/binary_size/fixtures/text_and_math.cdt) | 288,600 | 311,688 | 324,800 |
-| [All eight runtime modules](../../tests/binary_size/fixtures/all_runtime_modules.cdt) | 327,120 | 353,289 | 374,880 |
+| [Eight core runtime modules](../../tests/binary_size/fixtures/all_runtime_modules.cdt) | 327,120 | 353,289 | 374,880 |
 
 The last fixture reads runtime input and exercises collections, console,
 files, math, random, range, text, and time. It is 44,696 bytes larger than

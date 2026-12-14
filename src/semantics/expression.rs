@@ -1,6 +1,8 @@
 use crate::{
     diagnostics::{Diagnostic, Position},
-    ir::{Expression, ExpressionKind as Kind, Literal, Number, Operator, RangeMember, Type},
+    ir::{
+        Expression, ExpressionKind as Kind, Literal, Native, Number, Operator, RangeMember, Type,
+    },
     syntax::ast::{Expression as Source, ExpressionKind as Syntax},
 };
 
@@ -333,7 +335,7 @@ impl Checker<'_> {
                 )
             }
             Syntax::Select { condition, yes, no } => {
-                let condition = self.expect(condition, Type::Bool, guaranteed)?;
+                let condition = self.condition(condition, guaranteed)?;
                 let known = constants::boolean(&condition);
                 let common = context.or_else(|| self.hint(yes)).or_else(|| self.hint(no));
                 let yes = self.expression(yes, common, guaranteed && known == Some(true))?;
@@ -457,9 +459,13 @@ impl Checker<'_> {
                 context.and_then(Type::number).unwrap_or(Number::I64),
             );
         }
-        let operand = self.expression(operand, context, guaranteed)?;
+        let operand = if operator == Operator::Not {
+            self.condition(operand, guaranteed)?
+        } else {
+            self.expression(operand, context, guaranteed)?
+        };
         match operator {
-            Operator::Not => require_type(operand.position, operand.ty, Type::Bool)?,
+            Operator::Not => {}
             Operator::Complement => {
                 integer_type(operand.position, operand.ty)?;
             }
@@ -479,6 +485,46 @@ impl Checker<'_> {
             operand.ty,
             Kind::Unary(operator, Box::new(operand)),
         ))
+    }
+
+    pub(super) fn condition(
+        &mut self,
+        source: &Source,
+        guaranteed: bool,
+    ) -> Result<Expression, Diagnostic> {
+        let value = self.expression(source, None, guaranteed)?;
+        let position = source.position;
+        match value.ty {
+            Type::Bool => Ok(value),
+            Type::Number(number) => {
+                let zero = integer_literal(position, 0, number)?;
+                Ok(binary(position, Type::Bool, Operator::Greater, value, zero))
+            }
+            Type::Str | Type::String | Type::Array(_) | Type::Fixed(..) => {
+                if let Kind::Literal(Literal::Text(text)) = &value.kind {
+                    return Ok(Expression::literal(
+                        position,
+                        Type::Bool,
+                        Literal::Boolean(!text.is_empty()),
+                    ));
+                }
+                Ok(Expression::new(
+                    position,
+                    Type::Bool,
+                    Kind::Native(
+                        Native::NonEmpty,
+                        vec![value],
+                        crate::ir::OutputStream::Stdout,
+                    ),
+                ))
+            }
+            ty => Err(Diagnostic::new(
+                position,
+                format!(
+                    "expected bool, a number, a string, or an array in a condition; found {ty}"
+                ),
+            )),
+        }
     }
 
     fn binary(
@@ -503,7 +549,12 @@ impl Checker<'_> {
         }
         if is_logical(operator) {
             let condition = left;
-            let left = self.expect(left, Type::Bool, guaranteed)?;
+            let truthy = matches!(operator, And | Or);
+            let left = if truthy {
+                self.condition(left, guaranteed)?
+            } else {
+                self.expect(left, Type::Bool, guaranteed)?
+            };
             let known = constants::boolean(&left);
             let skipped = match operator {
                 And if known == Some(false) => Some(false),
@@ -521,11 +572,12 @@ impl Checker<'_> {
             if operator == And {
                 self.mark_present(condition, true);
             }
-            let right = self.expect(
-                right,
-                Type::Bool,
-                guaranteed && (known.is_some() || matches!(operator, Xor | Xnor)),
-            );
+            let evaluate = guaranteed && (known.is_some() || matches!(operator, Xor | Xnor));
+            let right = if truthy {
+                self.condition(right, evaluate)
+            } else {
+                self.expect(right, Type::Bool, evaluate)
+            };
             self.present_refs = before;
             let right = right?;
             return Ok(binary(position, Type::Bool, operator, left, right));

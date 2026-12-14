@@ -164,6 +164,36 @@ to fold a scalar loop. Steps count visited statements and loop iterations.
 If the budget runs out, cdt emits the runtime loop.
 
 
+## Truth values and native services
+
+Conditions, `not`, `and`, and `or` accept Booleans, positive numbers,
+nonempty strings, and nonempty arrays as true values. Negative numbers,
+zero, empty strings, and empty arrays are false.
+
+`schedule.every(0.5)?` creates a timer. Use `schedule.wait(timer)` to
+wait for a tick or `schedule.pending(timer)` to check without blocking.
+`watchsys.watch("config.toml")?` watches a path. Call
+`watchsys.poll(watcher)?` to read the changes since the previous snapshot.
+
+To build a CLI, give the inputs to `_app`. This example accepts a required
+name and an optional `--loud` flag, and it provides `--help`.
+
+```cdelta
+import std.cli
+
+func _app(name: str, loud: bool = false) -> void:
+	if loud:
+		println("HELLO, {name}!")
+	else:
+		println("Hello, {name}")
+
+func main() -> int:
+	return cli.run()
+```
+
+See the [service contracts](docs/standard-2027.md#scheduling-file-watches-and-command-line-apps)
+for argument types, error handling, and polling behavior.
+
 ## Classes and properties
 
 A class owns its fields. `Class.new(...)` evaluates field defaults and runs its

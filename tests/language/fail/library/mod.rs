@@ -73,3 +73,27 @@ fn standard_modules_require_their_import_and_bound_namespace() {
         );
     }
 }
+
+#[test]
+fn rejects_truthiness_for_non_scalar_resources_and_non_boolean_nor() {
+    for (source, message) in [
+        (
+            "if input(\"\", int):\n\tprintln(1)\n",
+            "found Result[int, InputError]",
+        ),
+        (
+            "var values: Dictionary[String, int] = {\"a\": 1}\nwhile values:\n\tbreak\n",
+            "found Dictionary",
+        ),
+        ("println(1 nor true)\n", "expected bool"),
+        ("println(not Some(1))\n", "found Option[int]"),
+    ] {
+        let output = Case::new(source).cdt(&["--script", "-R", "-o", "rust", "program.cdt"]);
+        assert!(!output.status.success(), "{source}");
+        assert!(
+            stderr(&output).contains(message),
+            "{source}\n{}",
+            stderr(&output)
+        );
+    }
+}
