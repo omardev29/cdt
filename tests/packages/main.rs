@@ -212,3 +212,32 @@ fn failed_install_leaves_manifest_lock_and_vendor_unchanged() {
     assert_eq!(fs::read(root.join("cdt.lock")).unwrap(), lock);
     assert!(!root.join("vendor").exists());
 }
+
+#[test]
+fn cached_and_vendored_aliases_share_nominal_types_at_the_same_commit() {
+    let case = Case::new("");
+    let root = project(&case, "consumer_app");
+    let upstream = case.path("fixture");
+    success(cdt(&case.path(""), &["create", "--lib", "fixture"]));
+    fs::write(
+        upstream.join("src/lib.cdt"),
+        concat!(
+            "export class Reading:\n\tvar value: int = 0\n",
+            "\tfunc _init(n: int) -> void:\n\t\tvalue = n\n",
+            "export func read(item: Reading) -> int:\n\treturn item.value\n"
+        ),
+    )
+    .unwrap();
+    let revision = repository(&upstream);
+    success(cdt(
+        &root,
+        &["add", "../fixture", "--as", "cached", "--rev", &revision],
+    ));
+    success(cdt(
+        &root,
+        &["vendor", "../fixture", "--as", "local", "--rev", &revision],
+    ));
+    fs::write(root.join("src/main.cdt"), "import cached\nimport local\nfunc main() -> void:\n\tauto item = local.Reading.new(42)\n\tprintln(cached.read(item))\n").unwrap();
+    success(cdt(&root, &["--locked", "--release", "-o", "consumer"]));
+    assert_eq!(executable(&root).stdout, b"42\n");
+}

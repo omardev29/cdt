@@ -5,7 +5,7 @@ use std::{
 
 pub(super) struct Transaction<'a> {
     stage: &'a Path,
-    files: Vec<(PathBuf, Option<PathBuf>)>,
+    files: Vec<(PathBuf, Option<PathBuf>, bool)>,
     directories: Vec<PathBuf>,
     committed: bool,
 }
@@ -59,9 +59,11 @@ impl<'a> Transaction<'a> {
                 ));
             }
         };
-        self.files.push((destination.to_owned(), backup));
+        self.files.push((destination.to_owned(), backup, false));
         fs::rename(staged, destination)
-            .map_err(|error| format!("cannot publish '{}': {error}", destination.display()))
+            .map_err(|error| format!("cannot publish '{}': {error}", destination.display()))?;
+        self.files.last_mut().unwrap().2 = true;
+        Ok(())
     }
 
     pub fn commit(mut self) {
@@ -74,16 +76,9 @@ impl Drop for Transaction<'_> {
         if self.committed {
             return;
         }
-        for (destination, backup) in self.files.iter().rev() {
-            if destination.exists() {
-                let discard = self.stage.join("rolled-back").with_extension(
-                    self.files
-                        .iter()
-                        .position(|(name, _)| name == destination)
-                        .unwrap()
-                        .to_string(),
-                );
-                let _ = fs::rename(destination, discard);
+        for (index, (destination, backup, published)) in self.files.iter().enumerate().rev() {
+            if *published {
+                let _ = fs::rename(destination, self.stage.join(format!("rolled-back-{index}")));
             }
             if let Some(backup) = backup {
                 let _ = fs::rename(backup, destination);

@@ -50,6 +50,7 @@ pub fn validate(
         path,
         key,
         resolution,
+        installs: existing.get("installs").cloned(),
         manifest: fs::read(root.join("cdt.toml")).map_err(|error| error.to_string())?,
     }))
 }
@@ -138,6 +139,7 @@ pub struct Update {
     key: String,
     resolution: toml::Value,
     manifest: Vec<u8>,
+    installs: Option<toml::Value>,
 }
 
 impl Update {
@@ -158,6 +160,9 @@ impl Update {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
             Err(error) => return Err(error.to_string()),
         };
+        if lock.get("installs") != self.installs.as_ref() {
+            return Err("installed dependencies changed during the build; run cdt again".into());
+        }
         set(&mut lock, self.key.clone(), self.resolution.clone())?;
         let scratch = Scratch::new(parent).map_err(|error| error.to_string())?;
         let temp = scratch.path().join("cdt.lock");

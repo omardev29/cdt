@@ -22,8 +22,8 @@ fn exports_an_independent_offline_rust_project() {
     ]);
     assert!(export.status.success(), "{}", stderr(&export));
     let source = std::fs::read_to_string(case.path("rust/src/main.rs")).unwrap();
-    assert!(source.contains(&format!("let mut v_value_0: i64 = {a}_i64;")));
-    assert!(source.contains(&format!("checked_add({b}_i64)")));
+    assert!(source.contains(&format!("{}_i64", a + b)));
+    assert!(!source.contains("checked_add"));
     assert!(source.contains("cdelta_std::console::write_stdout"));
     assert!(source.contains("// C∆ source 2:1"));
     assert!(
