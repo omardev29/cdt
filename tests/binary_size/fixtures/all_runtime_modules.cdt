@@ -1,0 +1,32 @@
+import std.*
+
+func main() -> void:
+	auto line = input("", String)?
+	auto trimmed = std.text.trim(line)
+	auto value = std.text.parse_int(trimmed)?
+	auto doubled = std.math.checked_mul(value, 2)?
+	var counts: Dictionary[String, int] = {"total": doubled}
+	for i: int in range(0, std.math.clamp(value, 0, 4), 2):
+		counts["total"] += i
+	var report: String = "value={counts["total"]}"
+	std.fs.write_text("report.txt", report)?
+	auto loaded = std.fs.read_text("report.txt")?
+	auto marker = std.fs.exists("report.txt")?
+	println(loaded)
+	println(marker and std.text.starts_with(loaded, "value="))
+
+	std.fs.write_bytes("data.bin", [65, 66])?
+	auto binary = std.fs.open("data.bin", "a")?
+	println(binary.write([67])?)
+	auto bytes = std.fs.read_bytes("data.bin")?
+	println(len(bytes))
+
+	auto roll = random(1, 6)
+	auto first = std.random.Rng.seeded(2027)
+	auto second = std.random.Rng.seeded(2027)
+	println(roll >= 1 and roll <= 6)
+	println(first.random(0.0, 1.0) == second.random(0.0, 1.0))
+	auto start = std.time.monotonic_now()
+	std.time.sleep(0.001)?
+	println(std.time.monotonic_now() >= start)
+	println(std.time.wall_now() > 0)

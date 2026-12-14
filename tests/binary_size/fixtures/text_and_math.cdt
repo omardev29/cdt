@@ -1,0 +1,9 @@
+import std.text
+import std.math
+
+func main() -> void:
+	auto line = input("", String)?
+	auto trimmed = text.trim(line)
+	auto value = text.parse_int(trimmed)?
+	println(math.checked_mul(value, 3)?)
+	println(text.starts_with(trimmed, "4"))

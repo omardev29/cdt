@@ -1,14 +1,32 @@
 # Linux executable size budgets
 
-These two reference programs exercise cdt's Linux x86-64 GNU release output. Each test builds a fresh, stripped `--release -Oz` executable through the cdt CLI and checks its file length in bytes. The fixed cdt 0.8 baselines use Rust 1.100.1. The 8% margin covers ordinary linker and toolchain variation while limiting sustained growth.
+The tests use cdt to build fresh, stripped `--release -Oz` executables.
+Baselines are ELF file sizes in bytes on Linux x86-64 GNU with Rust 1.100.1.
+Each budget allows up to 8% above its fixed baseline.
 
-| Input | Baseline | Maximum |
-| --- | ---: | ---: |
-| Empty `main` | 278,784 bytes | 301,086 bytes |
-| [Hello world](../../examples/hello.cdt) | 282,424 bytes | 305,017 bytes |
+| Input | `-Oz` baseline | `-Oz` maximum | `-O2` comparison |
+| --- | ---: | ---: | ---: |
+| Empty `main` | 278,784 | 301,086 | |
+| [Hello world](../../examples/hello.cdt) | 282,424 | 305,017 | 315,912 |
+| [Console and file I/O](../../examples/files/text_round_trip.cdt) | 286,752 | 309,692 | 322,328 |
+| [Console, text, and checked math](../../tests/binary_size/fixtures/text_and_math.cdt) | 288,600 | 311,688 | 324,800 |
+| [All eight runtime modules](../../tests/binary_size/fixtures/all_runtime_modules.cdt) | 327,120 | 353,289 | 374,880 |
+
+The last fixture reads runtime input and exercises collections, console,
+files, math, random, range, text, and time. It is 44,696 bytes larger than
+Hello world at `-Oz` (+15.8%) and 58,968 bytes larger at `-O2` (+18.7%).
+These are measurements of the listed programs. The operations used and the
+Rust code retained after linking determine the size of other programs.
+
+The size suite also runs the multi-module programs and checks their output.
+A separate test compares Hello world with and without an unused `import std.*`
+byte for byte.
 
 ```sh
 cargo test --frozen --release --test binary_size
 ```
 
-The tests are distributed by the regular Linux CI sharding script. Keep the inputs and flags stable. When an intentional change needs a larger budget, record the old and new measurements, target, toolchain, and reason in the change that updates the baseline. A fixed baseline lets repeated small increases accumulate against the same budget.
+The regular Linux CI sharding script distributes the tests. Keep the inputs
+and flags stable. When an intentional change needs a larger budget, record
+the old and new measurements, target, toolchain, and reason in the change
+that updates the baseline.
