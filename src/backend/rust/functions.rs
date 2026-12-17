@@ -2,7 +2,7 @@ use crate::ir::{Program, StatementKind, Type, UseMode};
 
 use super::Emitter;
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn functions(&mut self, program: &Program) {
         for statement in &program.globals {
             if let StatementKind::Bind {

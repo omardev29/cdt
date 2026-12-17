@@ -163,6 +163,15 @@ impl<'a> Checker<'a> {
                 format!("binding '{name}' is not callable"),
             ));
         }
+        if let Some(signature) = self.foreign.get(name) {
+            if !types.is_empty() {
+                return Err(Diagnostic::new(
+                    position,
+                    "foreign calls take no explicit C∆ type arguments",
+                ));
+            }
+            return self.foreign_call(signature.clone(), None, arguments, position, guaranteed);
+        }
         if let Some(op) = ir::Native::lookup(name)
             && !self.functions.contains_key(name)
         {

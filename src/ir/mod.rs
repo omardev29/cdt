@@ -175,6 +175,12 @@ pub enum ExpressionKind {
     },
     Propagate(Box<Expression>),
     Native(Native, Vec<Expression>, OutputStream),
+    Foreign {
+        path: String,
+        args: Vec<Expression>,
+        modes: Vec<(Type, UseMode)>,
+        map_error: bool,
+    },
     Interpolate(Vec<Expression>),
     OwnText(Box<Expression>),
     ShareText(Box<Expression>),

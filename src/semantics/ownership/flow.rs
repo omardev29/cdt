@@ -654,6 +654,19 @@ impl Flow<'_> {
                 }
                 self.error_edge(state);
             }
+            E::Foreign { args, modes, .. } => {
+                let mut held = held.to_vec();
+                for (argument, (_, mode)) in args.iter().zip(modes) {
+                    self.expression(argument, *mode, state, after, &held)?;
+                    if *mode != Consume && (argument.ty.owned() || borrowed(argument.ty)) {
+                        for origin in self.origin(argument, state) {
+                            if let Origin::Owner(owner) = origin {
+                                held.push((owner, *mode));
+                            }
+                        }
+                    }
+                }
+            }
             E::RefValue(owner) | E::DynReceiver(owner, _)
                 if mode != Read && matches!(value.ty, Type::Class(_)) =>
             {

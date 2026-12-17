@@ -37,7 +37,13 @@ const APP_LOCK_DEPS: &str = r#"dependencies = [
 ]
 "#;
 
-pub fn write(root: &Path, rust: &Emission, optimization: &str, runtime: Runtime) -> io::Result<()> {
+pub fn write(
+    root: &Path,
+    rust: &Emission,
+    optimization: &str,
+    runtime: Runtime,
+    foreign: &crate::interop::Catalog,
+) -> io::Result<()> {
     let lto = if matches!(optimization, "s" | "z") {
         "fat"
     } else {
@@ -83,12 +89,23 @@ pub fn write(root: &Path, rust: &Emission, optimization: &str, runtime: Runtime)
     } else {
         ""
     };
-    fs::write(
-        root.join("Cargo.toml"),
-        format!(
-            "{MANIFEST}{dependency}\n[profile.dev]\nopt-level = {optimization}{dev_panic}\n\n[profile.release]\nopt-level = {optimization}\nlto = \"{lto}\"\ncodegen-units = 1\nstrip = \"symbols\"\npanic = \"abort\"\n"
-        ),
-    )
+    let manifest = format!(
+        "{MANIFEST}{dependency}\n[profile.dev]\nopt-level = {optimization}{dev_panic}\n\n[profile.release]\nopt-level = {optimization}\nlto = \"{lto}\"\ncodegen-units = 1\nstrip = \"symbols\"\npanic = \"abort\"\n"
+    );
+    if let Some(native) = &foreign.native {
+        native
+            .write(root, &rust.native_calls)
+            .map_err(io::Error::other)?;
+    }
+    if let Some(project) = &foreign.project {
+        let mut table = manifest.parse::<toml::Table>().map_err(io::Error::other)?;
+        project
+            .configure(&mut table, root)
+            .map_err(io::Error::other)?;
+    } else {
+        return fs::write(root.join("Cargo.toml"), manifest);
+    }
+    Ok(())
 }
 
 pub fn run_cargo(root: &Path, options: &Options, source_map: &SourceMap) -> Result<(), String> {

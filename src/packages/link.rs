@@ -192,6 +192,24 @@ fn publish(
 fn imported(index: usize, module: &Module, surfaces: &[Surface]) -> Result<Names, Diagnostic> {
     let mut names = surfaces[index].internal.clone();
     for (source, resolved) in module.program.imports.iter().zip(&module.imports) {
+        if let super::ImportTarget::Foreign(items) = &resolved.target {
+            for (suffix, symbol) in items {
+                let alias = match &source.alias {
+                    ImportAlias::Name(name) => format_alias(name, suffix),
+                    ImportAlias::Default | ImportAlias::NamespaceStar => {
+                        format_alias(source.path.parts.last().unwrap(), suffix)
+                    }
+                    ImportAlias::Star => {
+                        return Err(Diagnostic::new(
+                            source.path.position,
+                            "foreign imports retain their namespace; use a dotted wildcard or an explicit alias",
+                        ));
+                    }
+                };
+                insert(&mut names, alias, symbol.clone(), source.path.position)?;
+            }
+            continue;
+        }
         let super::ImportTarget::Source {
             package,
             module: other_index,

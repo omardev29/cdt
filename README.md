@@ -1,6 +1,6 @@
 # cdt
 
-`cdt` **0.10.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release adds checked IR optimization and native package commands.
+`cdt` **0.12.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release adds automatic Rust crate imports and best-effort C and C++ interoperability.
 
 - [Learn C∆ with runnable language examples](examples/README.md)
 - [Explore the standard library by module](https://github.com/omardev29/cdelta-std/tree/main/examples)
@@ -189,6 +189,10 @@ concrete receiver without heap allocation.
 See the runnable [property](examples/classes/property.cdt) and
 [polymorphic view](examples/classes/polymorphic_view.cdt) examples.
 
+
+## Rust, C, and C++ dependencies
+
+Use `cdt add --rust regex` to install a Rust crate, then `import rust.regex.Regex` to call its supported APIs. For C and C++, cdt discovers compatible functions from configured C headers and supports compiled bridges. The [Linux interoperability guide](docs/interop.md) has working examples, the ownership contracts, and the supported boundary.
 
 ## C∆ optimization in 0.10
 

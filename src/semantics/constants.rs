@@ -51,7 +51,7 @@ impl<'a> Evaluator<'a> {
         let result = match &expression.kind {
             Kind::Literal(value) => return Some(value.clone()),
             Kind::Load(name) => return self.locals.get(name.as_str()).cloned(),
-            Kind::Global(_) | Kind::Call { .. } => return None,
+            Kind::Global(_) | Kind::Call { .. } | Kind::Foreign { .. } => return None,
             Kind::Unary(operator, operand) => match (operator, self.evaluate(operand)?) {
                 (Add, value) => value,
                 (Not, Boolean(value)) => Boolean(!value),

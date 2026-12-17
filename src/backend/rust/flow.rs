@@ -38,7 +38,7 @@ fn error_variant(ty: Type) -> String {
     format!("CdtError::{name}")
 }
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn error_variant(&mut self, ty: Type) -> String {
         self.error_types.insert(ty);
         error_variant(ty)

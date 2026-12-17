@@ -21,7 +21,7 @@ ordinal=0
 failed=0
 log=$(mktemp)
 trap 'unlink "$log"' EXIT
-for suite in unit cli language rust_output std examples binary_size packages runtime_profiles; do
+for suite in unit cli language rust_output std examples binary_size packages runtime_profiles interop; do
     command=(cargo test --frozen --release)
     case "$suite" in
         unit) command+=(--bin cdt) ;;

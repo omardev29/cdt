@@ -1,6 +1,6 @@
 [package]
 name = "cdt"
-version = "0.10.0"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
@@ -30,6 +30,8 @@ exclude = ["vendor/cdelta-std", "vendor/libm"]
 
 [dependencies]
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde", "display"] }
+serde_json = "1.0.157"
+proc-macro2 = "1.0.107"
 
 [[test]]
 name = "packages"

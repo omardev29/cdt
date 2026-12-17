@@ -4,7 +4,7 @@ use crate::ir::{
 
 use super::Emitter;
 
-impl Emitter {
+impl Emitter<'_> {
     pub fn expression(&mut self, expression: &Expression) -> String {
         match &expression.kind {
             ExpressionKind::Field(owner, field) => format!("({}).{field}", self.expression(owner)),
@@ -84,6 +84,47 @@ impl Emitter {
             }
 
             ExpressionKind::Literal(literal) => literal_rust(literal, expression.ty),
+            ExpressionKind::Foreign {
+                path,
+                args,
+                modes,
+                map_error,
+            } => {
+                let arguments = args
+                    .iter()
+                    .zip(modes)
+                    .map(|(value, &(expected, mode))| {
+                        let expression = self.expression(value);
+                        if expected == Type::Str && value.ty == Type::String {
+                            format!("({expression}).as_str()")
+                        } else if matches!(expected, Type::Slice(_))
+                            && !matches!(value.ty, Type::Slice(_))
+                        {
+                            format!("&({expression})[..]")
+                        } else if mode == UseMode::Modify {
+                            format!("&mut ({expression})")
+                        } else if mode == UseMode::Read && value.ty.owned() {
+                            format!("&({expression})")
+                        } else {
+                            expression
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if let Some(binding) = path.strip_prefix("crate::cdt_native::") {
+                    self.native_calls.insert(binding.to_owned());
+                }
+                let call = format!("{path}({arguments})");
+                if *map_error {
+                    self.foreign_error = true;
+                    format!(
+                        "({call}).map_err(|_| CdtForeignError({:?}))",
+                        format!("foreign call failed: {}", path.replace("r#", ""))
+                    )
+                } else {
+                    call
+                }
+            }
             ExpressionKind::Native(op, values, stream) => {
                 self.library(*op, values, *stream, expression.ty)
             }

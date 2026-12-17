@@ -4,7 +4,7 @@ use crate::ir::{Atom, CollectionOp as Op, Expression, Type};
 
 use super::Emitter;
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn dictionary(&mut self, pairs: &[(Expression, Expression)]) -> String {
         self.std_modules.insert("collections");
         let mut code =
@@ -130,7 +130,7 @@ impl Emitter {
     }
 }
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn variant_match(
         &mut self,
         value: &Expression,
@@ -202,7 +202,7 @@ impl Emitter {
     }
 }
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn enums(&mut self, program: &crate::ir::Program) {
         for enumeration in &program.enums {
             let hashable = enumeration
@@ -239,7 +239,7 @@ impl Emitter {
     }
 }
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn assignment_index(
         &mut self,
         owner: &Expression,
@@ -296,7 +296,7 @@ impl Emitter {
     }
 }
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn item_read(item: Atom, name: &str) -> String {
         match item {
             Atom::String => format!("{name}.as_str()"),

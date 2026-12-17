@@ -2,7 +2,7 @@ use crate::ir::{CliApp, CliCommand, CliParameter, Number, Type, UseMode};
 
 use super::{Emitter, expression::literal_rust};
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn cli_app(&mut self, app: &CliApp) {
         self.line(0, "fn cdt_cli_run() -> i64 {");
         self.line(1, "use cdelta_std::cli as cli;");

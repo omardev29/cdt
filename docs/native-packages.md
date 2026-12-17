@@ -24,7 +24,7 @@ cdt vendor omardev29/extended_math
 
 These are two ways to install the same package. Use either command. Both accept GitHub shorthand `owner/repo`, a Git URL, `--as ALIAS` and `--rev COMMIT`. With no revision, resolve the remote default branch once and record its full commit ID. An explicit revision must be a full commit ID. The default alias comes from `[package].name` or the repository basename for older packages. If that name is invalid or conflicts, require an explicit alias. Repeating the same command for an already recorded alias and origin reuses the recorded revision unless an explicit new `--rev` is supplied. A different origin or installation mode under the same alias requires a deliberate change to the dependency declaration.
 
-The default dependency kind is native C∆. The `--rust` selector belongs to the Rust dependency track starting in 0.11, with `cdt add --rust` for declaration and Cargo-backed vendoring for Rust sources. A repository without a valid root `cdt.toml` produces a package diagnostic.
+The default dependency kind is native C∆. Use `cdt add --rust` to declare and fetch a Rust dependency and `cargo vendor` to vendor its sources. See the [interop guide](interop.md#rust-crates). A repository without a valid root `cdt.toml` produces a package diagnostic.
 
 ### `cdt add`
 

@@ -4,6 +4,7 @@ mod install;
 mod link;
 mod lock;
 mod manifest;
+pub(crate) use manifest::{confined, read as read_manifest};
 
 use std::{
     collections::HashMap,
@@ -20,7 +21,14 @@ use crate::{
 pub use install::install;
 pub use manifest::default_entry;
 
+pub fn project_root(directory: &Path) -> PathBuf {
+    manifest::find(directory)
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| directory.to_owned())
+}
+
 pub struct Loaded {
+    pub foreign: crate::interop::Catalog,
     pub program: ast::Program,
     pub sources: Sources,
     pub lock: Option<lock::Update>,
@@ -83,9 +91,11 @@ struct ResolvedImport {
 enum ImportTarget {
     Source { package: usize, module: usize },
     Standard,
+    Foreign(Vec<(String, String)>),
 }
 
 struct Resolver<'a> {
+    foreign: crate::interop::Catalog,
     workspace: PathBuf,
     options: &'a Options,
     manifest_override: Option<&'a toml::Table>,
@@ -118,6 +128,7 @@ pub fn load(options: &Options) -> Result<Loaded, String> {
         false
     };
     let mut resolver = Resolver {
+        foreign: Default::default(),
         workspace: root.clone(),
         options,
         manifest_override: None,
@@ -139,9 +150,17 @@ pub fn load(options: &Options) -> Result<Loaded, String> {
         None
     };
     resolver.module(0, entry, true)?;
+    if options.deny_unsafe && !options.runtime.minimal() {
+        let target = options
+            .target
+            .clone()
+            .unwrap_or_else(crate::cli::native_linux_target);
+        resolver.foreign.audit_rust(&root, &target)?;
+    }
     let program =
         link::combine(resolver.modules).map_err(|error| resolver.sources.render(&[error]))?;
     Ok(Loaded {
+        foreign: resolver.foreign,
         program,
         sources: resolver.sources,
         lock,
@@ -249,6 +268,52 @@ impl Resolver<'_> {
         });
         let mut imports = Vec::new();
         for (parts, position) in requested {
+            if matches!(parts[0].as_str(), "rust" | "c") {
+                let message = if self.options.runtime.minimal() {
+                    Err(format!(
+                        "--runtime={} supports the prelude only and cannot import foreign libraries ({})",
+                        self.options.runtime.name(),
+                        parts[0]
+                    ))
+                } else if parts[0] == "c" {
+                    if self.options.deny_unsafe {
+                        Err("--deny-unsafe rejects C imports because their ABI boundary requires unsafe Rust".into())
+                    } else if self
+                        .options
+                        .target
+                        .as_deref()
+                        .is_some_and(|target| target != crate::cli::native_linux_target())
+                        || !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                    {
+                        Err(
+                            "automatic C bindings currently require native Linux x86-64 and GCC"
+                                .into(),
+                        )
+                    } else {
+                        self.foreign.import_c(&self.workspace, &parts[1..])
+                    }
+                } else {
+                    let target = self
+                        .options
+                        .target
+                        .clone()
+                        .unwrap_or_else(crate::cli::native_linux_target);
+                    self.foreign.import_rust(
+                        &self.workspace,
+                        &parts[1..],
+                        &target,
+                        self.options.deny_unsafe,
+                    )
+                };
+                let names = message.map_err(|message| {
+                    self.sources.render(&[Diagnostic::new(position, message)])
+                })?;
+                imports.push(ResolvedImport {
+                    target: ImportTarget::Foreign(names),
+                    member: None,
+                });
+                continue;
+            }
             if parts[0] == "std" {
                 if self.options.runtime.minimal() {
                     let diagnostic = Diagnostic::new(
@@ -339,6 +404,7 @@ fn validate_install(
     for release in [false, true] {
         let options = Options::inspection(root.join("cdt.toml"), release);
         let mut resolver = Resolver {
+            foreign: Default::default(),
             workspace: root.to_owned(),
             options: &options,
             manifest_override: Some(application),
@@ -366,7 +432,8 @@ fn validate_install(
             resolver.module(index, input, false)?;
             let program = link::combine(std::mem::take(&mut resolver.modules))
                 .map_err(|error| resolver.sources.render(&[error]))?;
-            crate::semantics::check(program).map_err(|error| resolver.sources.render(&[error]))?;
+            crate::semantics::check(program, &resolver.foreign)
+                .map_err(|error| resolver.sources.render(&[error]))?;
         }
         lock::record(lockfile, &resolver.packages, &options)?;
     }

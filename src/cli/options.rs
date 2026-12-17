@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] [--name NAME] [DIRECTORY]\n    cdt add REPOSITORY [--as ALIAS] [--rev COMMIT]\n    cdt vendor REPOSITORY [--as ALIAS] [--rev COMMIT]\n\n\
+pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] [--name NAME] [DIRECTORY]\n    cdt add REPOSITORY [--as ALIAS] [--rev COMMIT]\n    cdt add --rust CRATE [CARGO OPTIONS]\n    cdt vendor REPOSITORY [--as ALIAS] [--rev COMMIT]\n\n\
     --runtime=PROFILE    Select hosted, libc, or bare\n\
     --script             Treat the file as top-level statements\n\
     --release            Build the native executable in release mode\n\
@@ -13,7 +13,7 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     --target TRIPLE      Select this compiler's native Linux target\n\
     --locked             Require a matching package lockfile\n\
     --cfg NAME=BOOL      Set a Boolean directive flag\n\
-    --deny-unsafe        Forbid unsafe code in the emitted project\n\
+    --deny-unsafe        Reject unsafe code and uninspected foreign artifacts\n\
     --help               Show usage\n\
     --version            Show the cdt version";
 
@@ -52,6 +52,7 @@ impl Runtime {
 }
 
 pub struct Options {
+    pub deny_unsafe: bool,
     pub runtime: Runtime,
     pub locked: bool,
     pub edition: Option<u16>,
@@ -70,6 +71,7 @@ impl Options {
     pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
         Self {
             runtime: Runtime::Hosted,
+            deny_unsafe: false,
             locked: false,
             edition: None,
             input,
@@ -218,6 +220,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         ));
     }
     Ok(Action::Compile(Options {
+        deny_unsafe,
         runtime,
         locked,
         edition,

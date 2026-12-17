@@ -654,15 +654,17 @@ Human-readable diagnostics go to stderr. Machine-readable diagnostics include co
 
 ## 13. Foreign interfaces and trust boundary
 
+The [cdt interoperability guide](interop.md) describes the subset available in the current Linux implementation.
+
 Dependency declarations select origin, version, supported targets, and build or linker needs. A foreign symbol needs a validated call and resource contract. That contract can come from the Rust type system and compiler-checked metadata or from a registered adapter. It covers ownership, nullability, lifetimes, aliasing, thread restrictions, valid inputs, minimum sizes, error translation, and resource release where applicable.
 
 ### Rust crates
 
-cdt aims to let users add an ordinary Rust crate, import its public symbols and call its supported APIs entirely from C∆. The planned entry points are `cdt add --rust package` or `cargo add package` against a persistent Cargo manifest selected by the C∆ project. Both feed Cargo's package, alias and feature resolution. Generated export manifests remain build output. A project can use dependency versions, feature flags, and Cargo's lockfile and vendoring mechanisms with either entry point.
+cdt aims to let users add an ordinary Rust crate, import its public symbols and call its supported APIs entirely from C∆. The entry points are `cdt add --rust package` or `cargo add package` against a persistent Cargo manifest selected by the C∆ project. Both feed Cargo's package, alias and feature resolution. Generated export manifests remain build output. A project can use dependency versions, feature flags, and Cargo's lockfile and vendoring mechanisms with either entry point.
 
 Import a public symbol with `import rust.alias.symbol`. cdt discovers public, reachable signatures for the resolved package graph, features and target, including public re-exports. It translates supported scalars, enums, known aggregates, references, slices, and return types, and emits direct calls checked by Rust against that exact dependency. Public structs with private representation can be exposed as opaque owned values with Rust-managed destruction and callable supported methods. The automatic path requires no crate-specific registration or handwritten C∆ bindings.
 
-For example, the planned 0.11 coverage includes a crate exposing a constructor returning `Result` and a method borrowing `str`, as in the following usage after `cdt add --rust regex`.
+For example, the following program uses a constructor returning `Result` and a method borrowing `str` after `cdt add --rust regex`.
 
 ```cdelta
 import rust.regex.Regex
@@ -694,11 +696,11 @@ rust = "json_adapter::JsonError"
 variants = ["InvalidNumber"]
 ```
 
-Adapter source paths are relative to the adapter manifest. The Rust function can call `serde_json::from_str::<i64>` and map its error to the exposed variant. The exported Rust manifest preserves Cargo dependency configuration, adapters, and the relevant lockfile. Calling a safe Rust API may require no emitted unsafe block, but its dependency, proc macros, and build scripts remain part of the trust boundary. A registered unsafe API needs a checkable adapter contract and remains subject to unsafe policy.
+In the proposed manifest-based Rust adapter format, source paths are relative to the adapter manifest. The Rust function can call `serde_json::from_str::<i64>` and map its error to the exposed variant. The exported Rust manifest preserves Cargo dependency configuration, adapters, and the relevant lockfile. Calling a safe Rust API may require no emitted unsafe block, but its dependency, proc macros, and build scripts remain part of the trust boundary. A registered unsafe API needs a checkable adapter contract and remains subject to unsafe policy. The manifest-based Rust adapter format below describes a future registry. A Rust facade crate can provide compatible entry points today.
 
 ### C headers, linking, and ownership
 
-C import paths use `c.alias.symbol`. C discovery is best-effort. Clang resolves headers with the target, defines, and include configuration matching the library. Those declarations determine ABI and layout. cdt can automate compatible calls when it can validate enough information from the declarations and recognized annotations. Where ownership, lifetime or behavior remains ambiguous, the user supplies a contract or adapter. The backend may use bindgen to generate Rust declarations and emits Rust calls with the appropriate ABI.
+C import paths use `c.alias.symbol`. C discovery is best-effort. The native toolchain resolves headers with the target, defines, and include configuration matching the library. Those declarations determine ABI and layout. cdt can automate compatible calls when it can validate enough information from the declarations and recognized annotations. Where ownership, lifetime or behavior remains ambiguous, the user supplies a contract or adapter. The backend may use bindgen to generate Rust declarations and emits Rust calls with the appropriate ABI.
 
 | C construct | C∆ exposure |
 | --- | --- |
@@ -738,7 +740,7 @@ The example resolves the C runtime's symbol through the target toolchain. The wr
 
 The initial C++ route is an adapter compiled as C++ that exposes `extern "C"` functions, opaque handles, and C-layout buffers. The adapter contains constructors, destructors, and C++ exception translation. C++ exceptions do not cross the C boundary. Standard library objects, RTTI, mangled names, templates, and compiler-dependent layouts remain on the C++ side. Prebuilt C++ dependencies require compatible platform, architecture, compiler, C runtime, standard library, and link settings. A later binding generator may handle a bounded C++ subset.
 
-An official binding can ship in cdt's catalog using the same versioned schema as local adapters. A catalog entry provides signatures, contracts, bridges when needed, supported native versions, and target link providers. Record its selected version, target, and native version in the resolution. Check that the library and headers match its contract. A local adapter remains available for a library or version outside the catalog. Official bindings still trigger FFI diagnostics and unsafe policy.
+An official binding can ship in cdt's catalog using the same versioned schema as local adapters. cdt 0.12 ships a built-in Linux binding for `c.libc.strlen`. A catalog entry provides signatures, contracts, bridges when needed, supported native versions, and target link providers. Record its selected version, target, and native version in the resolution. Check that the library and headers match its contract. A local adapter remains available for a library or version outside the catalog. Official bindings still trigger FFI diagnostics and unsafe policy.
 
 For example, a project may vendor raylib source, build and install it locally using its CMake project, and resolve the target's `raylib.pc` through the package's C provider. A small bridge can expose opening, drawing, close detection, and cleanup. It can group a frame between `BeginDrawing` and `EndDrawing`, enforce main-thread use and lifetime, and keep a dedicated owned copy of the window title because raylib 5.5 retains it. The caller can hold the native library external to the Rust workspace while compiling bridge source as part of the target build. [raylib 5.5 source](https://github.com/raysan5/raylib/blob/5.5/src/rcore.c#L604)
 

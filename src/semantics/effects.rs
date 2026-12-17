@@ -178,7 +178,7 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
             }
             visit(&args[0], effects, errors);
         }
-        E::Native(_, args, _) | E::Interpolate(args) => {
+        E::Foreign { args, .. } | E::Native(_, args, _) | E::Interpolate(args) => {
             for arg in args {
                 visit(arg, effects, errors);
             }

@@ -7,6 +7,7 @@ mod effects;
 mod enums;
 mod expression;
 mod flow;
+mod foreign;
 mod functions;
 mod generics;
 mod library;
@@ -20,11 +21,15 @@ use crate::{
     syntax::ast,
 };
 
-pub fn check(mut program: ast::Program) -> Result<ir::Program, Diagnostic> {
+pub fn check(
+    mut program: ast::Program,
+    foreign: &crate::interop::Catalog,
+) -> Result<ir::Program, Diagnostic> {
     let classes = classes::Classes::prepare(&program.classes, &mut program.functions)?;
     generics::check_templates(&program.functions)?;
     let cli_declarations = cli_app::declarations(&mut program.functions);
     let mut checker = Checker {
+        foreign,
         result: program.result,
         classes: &classes,
         member: None,
@@ -102,6 +107,7 @@ struct Binding {
 
 #[derive(Clone)]
 struct Checker<'a> {
+    foreign: &'a crate::interop::Catalog,
     classes: &'a classes::Classes,
     member: Option<(usize, Option<String>)>,
     present_refs: std::collections::HashSet<String>,

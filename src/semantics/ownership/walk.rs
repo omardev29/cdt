@@ -45,6 +45,11 @@ pub(super) fn direct<'a>(
                 walk(argument, mode);
             }
         }
+        E::Foreign { args, modes, .. } => {
+            for (value, &(_, mode)) in args.iter().zip(modes) {
+                walk(value, mode);
+            }
+        }
         E::Collection(owner, operation, args) => {
             for (index, value) in args.iter().enumerate() {
                 walk(

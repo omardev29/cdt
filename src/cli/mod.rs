@@ -20,6 +20,15 @@ pub fn run() -> ExitCode {
     if let Some(command @ ("add" | "vendor")) = command {
         let vendor = command == "vendor";
         args.next();
+        let mut arguments: Vec<_> = args.collect();
+        if let Some(index) = arguments.iter().position(|arg| arg == "--rust") {
+            if vendor {
+                return usage_error("use Cargo vendor for Rust dependencies");
+            }
+            arguments.remove(index);
+            return outcome(crate::interop::add(arguments));
+        }
+        let args = arguments.into_iter();
         return match commands::install(vendor, args) {
             Ok(command) => outcome(crate::packages::install(&command)),
             Err(error) => usage_error(&error),

@@ -25,14 +25,20 @@ pub fn compile(options: &Options) -> Result<(), String> {
                 .into(),
         );
     }
-    let mut program =
-        semantics::check(loaded.program).map_err(|error| loaded.sources.render(&[error]))?;
+    let mut program = semantics::check(loaded.program, &loaded.foreign)
+        .map_err(|error| loaded.sources.render(&[error]))?;
     crate::optimize::run(&mut program, options.optimization);
+    if loaded.foreign.native.is_some() {
+        eprintln!(
+            "warning: this build uses generated unsafe C ABI wrappers; foreign code must honor its declared contracts"
+        );
+    }
     let rust = rust::emit(
         &program,
         options.verbose,
         options.runtime,
         loaded.sources.maps(),
+        &loaded.foreign,
     );
 
     if options.runtime.minimal()
@@ -59,8 +65,14 @@ pub fn compile(options: &Options) -> Result<(), String> {
                 path.display()
             )
         })?;
-        project::write(&path, &rust, options.optimization, options.runtime)
-            .map_err(|e| format!("cannot write Rust project '{}': {e}", path.display()))?;
+        project::write(
+            &path,
+            &rust,
+            options.optimization,
+            options.runtime,
+            &loaded.foreign,
+        )
+        .map_err(|e| format!("cannot write Rust project '{}': {e}", path.display()))?;
         return loaded.lock.map_or(Ok(()), |lock| lock.write());
     }
 
@@ -71,6 +83,7 @@ pub fn compile(options: &Options) -> Result<(), String> {
         &rust,
         options.optimization,
         options.runtime,
+        &loaded.foreign,
     )
     .map_err(|e| format!("cannot write temporary Rust project: {e}"))?;
     project::run_cargo(workspace.path(), options, &rust.source_map)?;

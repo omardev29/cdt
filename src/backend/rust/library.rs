@@ -4,7 +4,7 @@ use crate::ir::{Expression, ExpressionKind as E, Literal, Native, Number, Output
 
 use super::Emitter;
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn interpolate(&mut self, values: &[Expression]) -> String {
         let mut code = "{ use std::fmt::Write as _; let mut cdt_text = String::new(); ".to_owned();
         for value in values {

@@ -23,6 +23,7 @@ pub struct Emission {
     pub source: String,
     pub source_map: SourceMap,
     pub std_modules: BTreeSet<&'static str>,
+    pub native_calls: BTreeSet<String>,
 }
 
 pub fn emit<'a>(
@@ -30,11 +31,15 @@ pub fn emit<'a>(
     verbose: bool,
     runtime: Runtime,
     files: impl IntoIterator<Item = (usize, PathBuf, &'a str)>,
+    foreign: &crate::interop::Catalog,
 ) -> Emission {
     let mut emitter = Emitter {
         output: String::new(),
         fatal: false,
         runtime,
+        foreign_types: &foreign.types,
+        foreign_error: foreign.native.is_some(),
+        native_calls: BTreeSet::new(),
         deferred_output: false,
         std_modules: BTreeSet::new(),
         error_types: HashSet::new(),
@@ -56,6 +61,8 @@ pub fn emit<'a>(
         emitter.line(0, "#![no_std]");
         emitter.line(0, "#![no_main]");
         emitter.line(0, "#![deny(unsafe_code)]");
+    } else if foreign.native.is_some() {
+        emitter.line(0, "#![deny(unsafe_code)]");
     } else {
         emitter.line(0, "#![forbid(unsafe_code)]");
     }
@@ -64,6 +71,12 @@ pub fn emit<'a>(
         "#![allow(unused_variables, unused_mut, unused_parens, unused_labels, unreachable_code)]",
     );
     emitter.line(0, "");
+    if foreign.native.is_some() {
+        emitter.line(
+            0,
+            r#"#[allow(unsafe_code, dead_code)] #[path = "native.rs"] mod cdt_native;"#,
+        );
+    }
     if runtime.minimal() {
         for line in [
             "extern crate alloc;",
@@ -133,6 +146,15 @@ pub fn emit<'a>(
         emitter.cli_app(app);
     }
     emitter.errors(program);
+    if emitter.foreign_error {
+        emitter.line(
+            0,
+            "#[derive(Clone, Copy)] struct CdtForeignError(&'static str);",
+        );
+        emitter.line(0, "impl core::fmt::Display for CdtForeignError {");
+        emitter.line(1, "fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { out.write_str(self.0) }");
+        emitter.line(0, "}");
+    }
     if runtime.minimal() {
         for module in ["range", "collections", "random"] {
             if emitter.std_modules.contains(module) {
@@ -171,10 +193,14 @@ pub fn emit<'a>(
         source: emitter.output,
         source_map: emitter.source_map,
         std_modules: emitter.std_modules,
+        native_calls: emitter.native_calls,
     }
 }
 
-struct Emitter {
+struct Emitter<'foreign> {
+    foreign_types: &'foreign [String],
+    foreign_error: bool,
+    native_calls: BTreeSet<String>,
     output: String,
     fatal: bool,
     runtime: Runtime,
@@ -191,12 +217,12 @@ struct Emitter {
     source_map: SourceMap,
 }
 
-impl Emitter {
+impl Emitter<'_> {
     fn rust_type(&mut self, ty: Type) -> String {
         let module = match ty {
             Type::Range => "range",
             Type::Thread(..) => "thread",
-            Type::StdError(error) => error.module(),
+            Type::StdError(error) if error != crate::ir::StdError::Foreign => error.module(),
             Type::File | Type::Path => "files",
             Type::Rng => "random",
             Type::Schedule | Type::Planner => "schedule",
@@ -218,6 +244,11 @@ impl Emitter {
                 self.rust_type(item.ty())
             ),
             Type::Void => "()".into(),
+            Type::Foreign(id) => self.foreign_types[id].clone(),
+            Type::StdError(crate::ir::StdError::Foreign) => {
+                self.foreign_error = true;
+                "CdtForeignError".into()
+            }
             Type::StdError(error) => format!("cdelta_std::{}::{}", error.module(), error.name()),
             Type::File => "cdelta_std::files::File".into(),
             Type::Path => "cdelta_std::files::PathBuf".into(),
@@ -279,7 +310,7 @@ impl Emitter {
     }
 }
 
-impl Emitter {
+impl Emitter<'_> {
     fn line(&mut self, depth: usize, code: impl std::fmt::Display) {
         for _ in 0..depth {
             self.output.push_str("    ");

@@ -15,7 +15,7 @@ impl Checker<'_> {
         {
             return true;
         }
-        let class = |ty| matches!(ty, Type::Class(_) | Type::ClassRef(..));
+        let class = |ty| matches!(ty, Type::Class(_) | Type::ClassRef(..) | Type::Foreign(_));
         self.hint(owner).map_or_else(
             || {
                 self.clone()
@@ -70,6 +70,23 @@ impl Checker<'_> {
             }
         }
         let receiver = self.expression(owner, None, guaranteed)?;
+        if let Type::Foreign(id) = receiver.ty
+            && let Some(args) = args
+        {
+            let signature = self.foreign.method(id, name).ok_or_else(|| {
+                Diagnostic::new(
+                    position,
+                    format!("no supported public foreign method '{name}'"),
+                )
+            })?;
+            return self.foreign_call(
+                signature.clone(),
+                Some(receiver),
+                args,
+                position,
+                guaranteed,
+            );
+        }
         self.class_access(receiver, name, args, position, guaranteed, None)
     }
 

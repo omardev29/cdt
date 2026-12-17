@@ -78,6 +78,7 @@ pub(super) fn children(node: &mut Expression, mut visit: impl FnMut(&mut Express
         | E::EnumValue(_, _, items)
         | E::Interpolate(items)
         | E::Range(items)
+        | E::Foreign { args: items, .. }
         | E::Native(_, items, _) => items.iter_mut().for_each(visit),
         E::RangeSlice(owner, bounds) => {
             visit(owner);

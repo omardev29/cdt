@@ -121,6 +121,7 @@ pub enum Type {
     File,
     Path,
     Rng,
+    Foreign(usize),
     Schedule,
     Planner,
     Watcher,
@@ -179,6 +180,7 @@ impl fmt::Display for Type {
             Self::File => out.write_str("File"),
             Self::Path => out.write_str("Path"),
             Self::Rng => out.write_str("Rng"),
+            Self::Foreign(_) => out.write_str("opaque foreign value"),
             Self::Schedule => out.write_str("Schedule"),
             Self::Planner => out.write_str("Planner"),
             Self::Watcher => out.write_str("Watcher"),
@@ -276,6 +278,7 @@ pub enum Atom {
     File,
     Path,
     Rng,
+    Foreign(usize),
     Schedule,
     Planner,
     Watcher,
@@ -315,6 +318,7 @@ impl Atom {
             Self::File => Type::File,
             Self::Path => Type::Path,
             Self::Rng => Type::Rng,
+            Self::Foreign(id) => Type::Foreign(id),
             Self::Schedule => Type::Schedule,
             Self::Planner => Type::Planner,
             Self::Watcher => Type::Watcher,
@@ -351,6 +355,7 @@ impl Type {
             Self::File => Atom::File,
             Self::Path => Atom::Path,
             Self::Rng => Atom::Rng,
+            Self::Foreign(id) => Atom::Foreign(id),
             Self::Schedule => Atom::Schedule,
             Self::Planner => Atom::Planner,
             Self::Watcher => Atom::Watcher,
@@ -375,6 +380,7 @@ impl Type {
                 | Self::File
                 | Self::Path
                 | Self::Rng
+                | Self::Foreign(_)
                 | Self::Schedule
                 | Self::Planner
                 | Self::Watcher
@@ -405,6 +411,7 @@ impl Type {
             | Self::Error
             | Self::File
             | Self::Rng
+            | Self::Foreign(_)
             | Self::Schedule
             | Self::Planner
             | Self::Watcher

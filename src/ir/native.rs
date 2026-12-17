@@ -9,12 +9,13 @@ pub enum StdError {
     Math,
     Random,
     Time,
+    Foreign,
     Schedule,
     Watch,
 }
 
 impl StdError {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Io,
         Self::Input,
         Self::Parse,
@@ -22,6 +23,7 @@ impl StdError {
         Self::Math,
         Self::Random,
         Self::Time,
+        Self::Foreign,
         Self::Schedule,
         Self::Watch,
     ];
@@ -39,6 +41,7 @@ impl StdError {
             Self::Math => "MathError",
             Self::Random => "RandomError",
             Self::Time => "TimeError",
+            Self::Foreign => "ForeignError",
             Self::Schedule => "ScheduleError",
             Self::Watch => "WatchError",
         }
@@ -52,6 +55,7 @@ impl StdError {
             Self::Math => "math",
             Self::Random => "random",
             Self::Time => "time",
+            Self::Foreign => "foreign",
             Self::Schedule => "schedule",
             Self::Watch => "watchsys",
         }

@@ -5,6 +5,7 @@ mod cli;
 mod config;
 mod diagnostics;
 mod driver;
+mod interop;
 mod ir;
 mod optimize;
 mod packages;
