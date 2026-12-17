@@ -6,6 +6,7 @@ pub(super) type Modes = HashMap<String, Vec<UseMode>>;
 
 pub(super) fn arguments<'a>(
     symbol: &str,
+    call_mode: crate::ir::CallMode,
     evaluated: &'a [(String, Expression)],
     fixed: &[Expression],
     modes: &Modes,
@@ -16,6 +17,11 @@ pub(super) fn arguments<'a>(
             .iter()
             .position(|saved| matches!(&saved.kind, E::Load(temporary) if temporary == name));
         let mode = parameter.map_or(UseMode::Read, |index| params[index]);
+        let mode = if call_mode == crate::ir::CallMode::Spawn {
+            UseMode::Consume
+        } else {
+            mode
+        };
         (mode, argument)
     })
 }
@@ -29,12 +35,13 @@ pub(super) fn direct<'a>(
     use UseMode::*;
     match &value.kind {
         E::Call {
+            mode: call_mode,
             symbol,
             evaluated,
             fixed,
             ..
         } => {
-            for (mode, argument) in arguments(symbol, evaluated, fixed, modes) {
+            for (mode, argument) in arguments(symbol, *call_mode, evaluated, fixed, modes) {
                 walk(argument, mode);
             }
         }
@@ -55,7 +62,9 @@ pub(super) fn direct<'a>(
             for (index, value) in values.iter().enumerate() {
                 walk(
                     value,
-                    if index == 0 && op.modifies_first() {
+                    if index == 0 && *op == crate::ir::Native::ThreadJoin {
+                        Consume
+                    } else if index == 0 && op.modifies_first() {
                         Modify
                     } else {
                         Read

@@ -17,6 +17,8 @@ pub enum Kind {
     Text(String),
     Interpolated(Vec<Part>),
     Func,
+    Async,
+    Await,
     Enum,
     Class,
     Extends,
@@ -268,6 +270,8 @@ fn identifier_byte(byte: u8) -> bool {
 fn identifier(text: &str) -> Kind {
     match text {
         "func" => Kind::Func,
+        "async" => Kind::Async,
+        "await" => Kind::Await,
         "enum" => Kind::Enum,
         "class" => Kind::Class,
         "extends" => Kind::Extends,

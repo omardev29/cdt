@@ -54,4 +54,4 @@ fn usage_error(message: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-pub use options::{Mode, Options, native_linux_target};
+pub use options::{Mode, Options, Runtime, native_linux_target};

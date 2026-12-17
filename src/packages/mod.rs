@@ -250,6 +250,17 @@ impl Resolver<'_> {
         let mut imports = Vec::new();
         for (parts, position) in requested {
             if parts[0] == "std" {
+                if self.options.runtime.minimal() {
+                    let diagnostic = Diagnostic::new(
+                        position,
+                        format!(
+                            "--runtime={} supports the prelude only and cannot import '{}'",
+                            self.options.runtime.name(),
+                            parts.join(".")
+                        ),
+                    );
+                    return Err(self.sources.render(&[diagnostic]));
+                }
                 imports.push(ResolvedImport {
                     target: ImportTarget::Standard,
                     member: None,

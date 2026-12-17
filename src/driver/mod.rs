@@ -1,3 +1,4 @@
+mod minimal;
 mod project;
 mod scaffold;
 pub use scaffold::create;
@@ -27,8 +28,26 @@ pub fn compile(options: &Options) -> Result<(), String> {
     let mut program =
         semantics::check(loaded.program).map_err(|error| loaded.sources.render(&[error]))?;
     crate::optimize::run(&mut program, options.optimization);
-    let rust = rust::emit(&program, options.verbose, loaded.sources.maps());
+    let rust = rust::emit(
+        &program,
+        options.verbose,
+        options.runtime,
+        loaded.sources.maps(),
+    );
 
+    if options.runtime.minimal()
+        && let Some(module) = rust.std_modules.iter().find(|module| {
+            !matches!(
+                **module,
+                "console" | "range" | "collections" | "random" | "libm"
+            )
+        })
+    {
+        return Err(format!(
+            "--runtime={} supports the prelude only and this program requires {module}",
+            options.runtime.name()
+        ));
+    }
     if options.mode == Mode::Emit {
         let path = options
             .output
@@ -40,15 +59,20 @@ pub fn compile(options: &Options) -> Result<(), String> {
                 path.display()
             )
         })?;
-        project::write(&path, &rust, options.optimization)
+        project::write(&path, &rust, options.optimization, options.runtime)
             .map_err(|e| format!("cannot write Rust project '{}': {e}", path.display()))?;
         return loaded.lock.map_or(Ok(()), |lock| lock.write());
     }
 
     let workspace = Scratch::new(&env::temp_dir())
         .map_err(|e| format!("cannot create build directory: {e}"))?;
-    project::write(workspace.path(), &rust, options.optimization)
-        .map_err(|e| format!("cannot write temporary Rust project: {e}"))?;
+    project::write(
+        workspace.path(),
+        &rust,
+        options.optimization,
+        options.runtime,
+    )
+    .map_err(|e| format!("cannot write temporary Rust project: {e}"))?;
     project::run_cargo(workspace.path(), options, &rust.source_map)?;
     if let Some(lock) = loaded.lock {
         lock.write()?;

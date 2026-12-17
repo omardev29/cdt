@@ -129,6 +129,7 @@ impl Parser {
                     });
                 }
                 Accessor::Inline(Function {
+                    asynchronous: false,
                     exported: false,
                     member: None,
                     aliases: Vec::new(),

@@ -1,6 +1,7 @@
 mod classes;
 mod cli_app;
 mod collections;
+mod concurrency;
 pub(crate) mod constants;
 mod effects;
 mod enums;
@@ -45,6 +46,7 @@ pub fn check(mut program: ast::Program) -> Result<ir::Program, Diagnostic> {
         substitutions: Vec::new(),
         module_initializers: true,
         entry: false,
+        asynchronous: false,
         cli_app: None,
         cli_declarations: &cli_declarations,
     };
@@ -117,6 +119,7 @@ struct Checker<'a> {
     substitutions: Vec<Type>,
     module_initializers: bool,
     entry: bool,
+    asynchronous: bool,
     cli_app: Option<ir::CliApp>,
     cli_declarations: &'a [ast::Statement],
 }

@@ -97,13 +97,36 @@ impl Emitter {
             self.line(1, "unreachable!(\"checked that main exits\")");
         }
         self.line(0, "}");
-        self.line(0, "fn main() -> std::process::ExitCode {");
+        let minimal = self.runtime.minimal();
+        self.line(
+            0,
+            if minimal {
+                "fn cdt_main() -> u8 {"
+            } else {
+                "fn main() -> std::process::ExitCode {"
+            },
+        );
         self.line(1, "match cdt_entry() {");
         if program.result == Type::Void {
-            self.line(2, "Ok(()) => std::process::ExitCode::SUCCESS,");
+            self.line(
+                2,
+                if minimal {
+                    "Ok(()) => 0,"
+                } else {
+                    "Ok(()) => std::process::ExitCode::SUCCESS,"
+                },
+            );
         } else {
             self.fatal = true;
-            self.line(2, "Ok(status) => std::process::ExitCode::from(u8::try_from(status).unwrap_or_else(|_| cdt_fatal(\"main exit status must be between 0 and 255\"))),");
+            let checked = r#"u8::try_from(status).unwrap_or_else(|_| cdt_fatal("main exit status must be between 0 and 255"))"#;
+            if minimal {
+                self.line(2, format_args!("Ok(status) => {checked},"));
+            } else {
+                self.line(
+                    2,
+                    format_args!("Ok(status) => std::process::ExitCode::from({checked}),"),
+                );
+            }
         }
         self.line(2, "Err(error) => {");
         self.line(3, "use std::io::Write as _;");
@@ -111,7 +134,14 @@ impl Emitter {
             3,
             "let _ = writeln!(std::io::stderr().lock(), \"C∆ error: {error}\");",
         );
-        self.line(3, "std::process::ExitCode::FAILURE");
+        self.line(
+            3,
+            if minimal {
+                "1"
+            } else {
+                "std::process::ExitCode::FAILURE"
+            },
+        );
         self.line(2, "}");
         self.line(1, "}");
         self.line(0, "}");

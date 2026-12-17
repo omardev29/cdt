@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     diagnostics::{Diagnostic, Position},
-    ir::{self, Expression, ExpressionKind, Number, Operator, Type},
+    ir::{self, CallMode, Expression, ExpressionKind, Number, Operator, Type},
     syntax::ast,
 };
 
@@ -113,7 +113,9 @@ impl<'a> Checker<'a> {
             )?;
             parameters.push((symbol, ty));
         }
+        self.asynchronous = function.asynchronous;
         let (body, returns) = self.statements(&function.body, true)?;
+        self.asynchronous = false;
         self.scopes.pop();
         self.ended_bindings.clear();
         self.member = None;
@@ -127,6 +129,7 @@ impl<'a> Checker<'a> {
             ));
         }
         Ok(ir::Function {
+            asynchronous: function.asynchronous,
             symbol,
             result: self.result,
             errors: Vec::new(),
@@ -151,6 +154,9 @@ impl<'a> Checker<'a> {
         guaranteed: bool,
         context: Option<Type>,
     ) -> Result<Expression, Diagnostic> {
+        if name == "#await" {
+            return self.coroutine(CallMode::Await, arguments, position, guaranteed, context);
+        }
         if self.lookup(name).is_some() {
             return Err(Diagnostic::new(
                 position,
@@ -166,7 +172,17 @@ impl<'a> Checker<'a> {
                     "standard library functions use their documented signatures",
                 ));
             }
-            return self.library_call(op, arguments, position, guaranteed, context);
+            return match op {
+                ir::Native::TaskRun => {
+                    self.coroutine(CallMode::Run, arguments, position, guaranteed, context)
+                }
+                ir::Native::ThreadSpawn => self.spawn(arguments, position, guaranteed),
+                ir::Native::TaskYield => Err(Diagnostic::new(
+                    position,
+                    "task.yield_now() must be awaited inside an async function",
+                )),
+                _ => self.library_call(op, arguments, position, guaranteed, context),
+            };
         }
         if let Some(&(id, variant)) = self.constructors.get(name) {
             return self.enum_constructor(id, variant, arguments, position, guaranteed);
@@ -240,6 +256,7 @@ impl<'a> Checker<'a> {
             &overloads.clone(),
             arguments,
             CallSite {
+                mode: CallMode::Sync,
                 types,
                 position,
                 guaranteed,
@@ -265,6 +282,7 @@ impl<'a> Checker<'a> {
             &overloads.clone(),
             arguments,
             CallSite {
+                mode: CallMode::Sync,
                 types: &[],
                 position,
                 guaranteed,
@@ -274,7 +292,7 @@ impl<'a> Checker<'a> {
         )
     }
 
-    fn call_overload(
+    pub(super) fn call_overload(
         &mut self,
         name: &str,
         overloads: &[(usize, &'a ast::Function)],
@@ -357,12 +375,24 @@ impl<'a> Checker<'a> {
         site: CallSite<'_>,
     ) -> Result<(CandidateScore, Expression), Diagnostic> {
         let CallSite {
+            mode,
             types,
             position,
             guaranteed,
             context,
             receiver,
         } = site;
+        if function.asynchronous != matches!(mode, CallMode::Await | CallMode::Run) {
+            let message = if function.asynchronous {
+                "an async function call needs await or task.run"
+            } else {
+                "expected a call to an async function"
+            };
+            return Err(Diagnostic::new(position, message));
+        }
+        if mode == CallMode::Spawn {
+            super::concurrency::validate_worker(function, position)?;
+        }
         let mut inferred = vec![None; function.generics.len()];
         if !types.is_empty() {
             if types.len() != inferred.len() {
@@ -494,8 +524,13 @@ impl<'a> Checker<'a> {
             ),
             Expression::new(
                 position,
-                result,
+                if mode == CallMode::Spawn {
+                    Type::Thread(result.atom().unwrap(), id)
+                } else {
+                    result
+                },
                 ExpressionKind::Call {
+                    mode,
                     symbol,
                     evaluated,
                     fixed,
@@ -517,10 +552,11 @@ fn default_numeric(expression: &ast::Expression) -> Option<Type> {
 }
 
 #[derive(Clone)]
-struct CallSite<'a> {
-    types: &'a [Type],
-    position: Position,
-    guaranteed: bool,
-    context: Option<Type>,
-    receiver: Option<Expression>,
+pub(super) struct CallSite<'a> {
+    pub mode: CallMode,
+    pub types: &'a [Type],
+    pub position: Position,
+    pub guaranteed: bool,
+    pub context: Option<Type>,
+    pub receiver: Option<Expression>,
 }

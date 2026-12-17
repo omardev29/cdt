@@ -13,6 +13,7 @@ use std::{
 };
 
 use crate::{
+    cli::Runtime,
     diagnostics::Position,
     ir::{Program, Statement, StatementKind, Type},
 };
@@ -27,11 +28,14 @@ pub struct Emission {
 pub fn emit<'a>(
     program: &Program,
     verbose: bool,
+    runtime: Runtime,
     files: impl IntoIterator<Item = (usize, PathBuf, &'a str)>,
 ) -> Emission {
     let mut emitter = Emitter {
         output: String::new(),
         fatal: false,
+        runtime,
+        deferred_output: false,
         std_modules: BTreeSet::new(),
         error_types: HashSet::new(),
         handlers: Vec::new(),
@@ -48,12 +52,34 @@ pub fn emit<'a>(
         source_map: SourceMap::default(),
     };
     emitter.source_map.set_files(files, verbose);
-    emitter.line(0, "#![forbid(unsafe_code)]");
+    if runtime.minimal() {
+        emitter.line(0, "#![no_std]");
+        emitter.line(0, "#![no_main]");
+        emitter.line(0, "#![deny(unsafe_code)]");
+    } else {
+        emitter.line(0, "#![forbid(unsafe_code)]");
+    }
     emitter.line(
         0,
         "#![allow(unused_variables, unused_mut, unused_parens, unused_labels, unreachable_code)]",
     );
     emitter.line(0, "");
+    if runtime.minimal() {
+        for line in [
+            "extern crate alloc;",
+            "extern crate self as std;",
+            "extern crate self as cdelta_std;",
+            "#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, string::{String, ToString}, vec, vec::Vec};",
+            "pub use core::{any, convert, fmt, mem, ptr, iter, cell};",
+            "pub use alloc::rc;",
+            r#"#[allow(unsafe_code)] #[path = "minimal/start.rs"] mod platform;"#,
+            r#"#[path = "minimal/console.rs"] mod console;"#,
+            "pub use console::io;",
+            "pub use platform::sync;",
+        ] {
+            emitter.line(0, line);
+        }
+    }
     for class in &program.classes {
         emitter.line(
             0,
@@ -107,7 +133,33 @@ pub fn emit<'a>(
         emitter.cli_app(app);
     }
     emitter.errors(program);
-    if emitter.fatal {
+    if runtime.minimal() {
+        for module in ["range", "collections", "random"] {
+            if emitter.std_modules.contains(module) {
+                let file = if module == "range" {
+                    "range/mod.rs"
+                } else if module == "collections" {
+                    "dictionary.rs"
+                } else {
+                    "random.rs"
+                };
+                emitter.line(
+                    0,
+                    format_args!(r#"#[path = "minimal/{file}"] mod {module};"#),
+                );
+            }
+        }
+    }
+    if emitter.fatal && runtime.minimal() {
+        emitter.line(0, "fn cdt_fatal(message: &str) -> ! {");
+        emitter.line(1, "use std::io::Write as _;");
+        emitter.line(
+            1,
+            r#"let _ = writeln!(std::io::stderr(), "C∆ runtime error: {message}");"#,
+        );
+        emitter.line(1, "platform::finish(1)");
+        emitter.line(0, "}");
+    } else if emitter.fatal {
         emitter.output.push_str(concat!(
             "\nfn cdt_fatal(message: &str) -> ! {\n",
             "    use std::io::Write as _;\n",
@@ -125,6 +177,8 @@ pub fn emit<'a>(
 struct Emitter {
     output: String,
     fatal: bool,
+    runtime: Runtime,
+    deferred_output: bool,
     std_modules: BTreeSet<&'static str>,
     error_types: HashSet<Type>,
     handlers: Vec<usize>,
@@ -141,6 +195,7 @@ impl Emitter {
     fn rust_type(&mut self, ty: Type) -> String {
         let module = match ty {
             Type::Range => "range",
+            Type::Thread(..) => "thread",
             Type::StdError(error) => error.module(),
             Type::File | Type::Path => "files",
             Type::Rng => "random",
@@ -158,6 +213,10 @@ impl Emitter {
             Type::Str => "&str".into(),
             Type::String => "String".into(),
             Type::Range => "cdelta_std::range::Range".into(),
+            Type::Thread(item, _) => format!(
+                "cdelta_std::thread::Thread<Result<{}, CdtError>>",
+                self.rust_type(item.ty())
+            ),
             Type::Void => "()".into(),
             Type::StdError(error) => format!("cdelta_std::{}::{}", error.module(), error.name()),
             Type::File => "cdelta_std::files::File".into(),
@@ -303,7 +362,18 @@ impl Emitter {
                 self.assignment_index(owner, index, value, previous.as_deref(), depth);
             }
             StatementKind::Discard(value) => {
+                let direct_output = matches!(
+                    value.kind,
+                    crate::ir::ExpressionKind::Native(
+                        crate::ir::Native::Print | crate::ir::Native::Println,
+                        _,
+                        _
+                    )
+                );
+                self.deferred_output =
+                    self.runtime.minimal() && direct_output && !self.loops.is_empty();
                 let value = self.expression(value);
+                self.deferred_output = false;
                 self.line(depth, format_args!("let _ = {value};"));
             }
             StatementKind::If { arms, alternative } => {

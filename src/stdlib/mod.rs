@@ -4,6 +4,14 @@ const MANIFEST: &str = include_str!("../../vendor/cdelta-std/Cargo.toml");
 const LIB: &str = include_str!("../../vendor/cdelta-std/src/lib.rs");
 const SERVICES: &[(&str, &str)] = &[
     (
+        "thread",
+        include_str!("../../vendor/cdelta-std/src/thread/mod.rs"),
+    ),
+    (
+        "task",
+        include_str!("../../vendor/cdelta-std/src/task/mod.rs"),
+    ),
+    (
         "cli",
         include_str!("../../vendor/cdelta-std/src/cli/mod.rs"),
     ),

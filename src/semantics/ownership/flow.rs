@@ -622,12 +622,14 @@ impl Flow<'_> {
             }
             E::Call {
                 symbol,
+                mode: call_mode,
                 evaluated,
                 fixed,
                 ..
             } => {
                 let mut held = held.to_vec();
-                for (mode, argument) in walk::arguments(symbol, evaluated, fixed, self.input.modes)
+                for (mode, argument) in
+                    walk::arguments(symbol, *call_mode, evaluated, fixed, self.input.modes)
                 {
                     self.expression(argument, mode, state, after, &held)?;
                     if mode != Consume && (argument.ty.owned() || borrowed(argument.ty)) {

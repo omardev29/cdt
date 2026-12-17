@@ -130,6 +130,7 @@ pub enum ExpressionKind {
 
 #[derive(Debug, Clone)]
 pub struct Function {
+    pub asynchronous: bool,
     pub exported: bool,
     pub member: Option<(usize, Option<String>)>,
     pub aliases: Vec<String>,

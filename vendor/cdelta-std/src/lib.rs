@@ -31,3 +31,8 @@ pub mod cli;
 pub mod schedule;
 #[cfg(feature = "watchsys")]
 pub mod watchsys;
+
+#[cfg(feature = "task")]
+pub mod task;
+#[cfg(feature = "thread")]
+pub mod thread;

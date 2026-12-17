@@ -57,6 +57,9 @@ impl Checker<'_> {
                 "cli.run() needs exactly one function named '_app' in the entry file",
             ));
         };
+        if app.asynchronous {
+            return Err(Diagnostic::new(app.position, "_app must be synchronous"));
+        }
         let mut commands = Vec::new();
         let mut options = Vec::new();
         for statement in self.cli_declarations {
@@ -199,6 +202,12 @@ impl Checker<'_> {
         id: usize,
         app: &ast::Function,
     ) -> Result<CliCommand, Diagnostic> {
+        if app.asynchronous {
+            return Err(Diagnostic::new(
+                app.position,
+                "a CLI handler must be synchronous",
+            ));
+        }
         if !app.generics.is_empty() || !matches!(app.result, Type::Void | Type::INT) {
             return Err(Diagnostic::new(
                 app.position,

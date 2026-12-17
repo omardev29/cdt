@@ -459,7 +459,9 @@ impl Parser {
                 _ => Some(self.expression(0)?),
             };
             StatementKind::Return(value)
-        } else if self.peek().kind == Kind::Func {
+        } else if self.peek().kind == Kind::Await {
+            StatementKind::Discard(self.expression(0)?)
+        } else if matches!(self.peek().kind, Kind::Func | Kind::Async) {
             return Err(Diagnostic::new(
                 position,
                 "a function declaration is not supported here in this release of cdt",
@@ -621,6 +623,17 @@ impl Parser {
             Kind::Identifier(name) => Expression {
                 position,
                 kind: ExpressionKind::Name(name),
+            },
+            Kind::Await => Expression {
+                position,
+                kind: ExpressionKind::Call(
+                    "#await".into(),
+                    vec![super::ast::Argument {
+                        name: None,
+                        value: self.expression(16)?,
+                    }],
+                    Vec::new(),
+                ),
             },
             Kind::Null => Expression {
                 position,

@@ -82,10 +82,11 @@ impl Emitter {
                 let modes = &function.modes;
                 self.line(0, format_args!("// Parameter modes: {modes:?}"));
             }
+            let qualifier = if function.asynchronous { "async " } else { "" };
             self.line(
                 0,
                 format_args!(
-                    "fn {}{generic}({parameters}) -> Result<{result}, CdtError> {{",
+                    "{qualifier}fn {}{generic}({parameters}) -> Result<{result}, CdtError> {{",
                     function.symbol
                 ),
             );

@@ -82,3 +82,42 @@ fn planner_skips_missed_jobs_without_state_and_waits_for_the_next_id() {
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(run.stdout, format!("idle\ntick-{n}\n2026c\n").as_bytes());
 }
+
+#[test]
+fn native_threads_join_return_values_and_wait_on_scope_exit() {
+    let n = Inputs::new("native_thread").next(2, 1_000);
+    let case = Case::new(&format!(
+        "import std.thread\nfunc calculate(n: int, label: String) -> int:\n\tprintln(label)\n\treturn n * 2\n\
+         func main() -> void:\n\tauto job = thread.spawn(calculate, {n}, String(\"joined\"))\n\tprintln(thread.join(job))\n\
+         \tif true:\n\t\tauto pending = thread.spawn(calculate, {n}, String(\"scope\"))\n\tprintln(\"finished\")\n"
+    ));
+    let run = case.build_and_run(false);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(
+        run.stdout,
+        format!("joined\n{}\nscope\nfinished\n", n * 2).as_bytes()
+    );
+}
+
+#[test]
+fn joining_routes_worker_errors_to_the_callers_handler() {
+    let case = Case::new(
+        "import std.thread\nfunc failing() -> int:\n\tthrow 17\nfunc main() -> void:\n\tauto worker = thread.spawn(failing)\n\ttry:\n\t\tprintln(thread.join(worker))\n\tcatch code: int:\n\t\tprintln(code)\n",
+    );
+    let run = case.build_and_run(false);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(run.stdout, b"17\n");
+}
+
+#[test]
+fn coroutines_suspend_and_return_through_a_synchronous_entry_point() {
+    let n = Inputs::new("async_task").next(2, 1_000);
+    let case = Case::new(&format!(
+        "import std.task\nasync func one(n: int) -> int:\n\tawait task.yield_now()\n\treturn n + 1\n\
+         async func two(n: int) -> int:\n\tauto result = await one(n)\n\treturn await one(result)\n\
+         func main() -> void:\n\tprintln(task.run(two({n})))\n"
+    ));
+    let run = case.build_and_run(false);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(run.stdout, format!("{}\n", n + 2).as_bytes());
+}

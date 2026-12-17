@@ -150,6 +150,7 @@ pub enum ExpressionKind {
     RefValue(Box<Expression>),
     Global(String),
     Call {
+        mode: CallMode,
         symbol: String,
         evaluated: Vec<(String, Expression)>,
         fixed: Vec<Expression>,
@@ -206,7 +207,16 @@ impl Expression {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CallMode {
+    Sync,
+    Await,
+    Run,
+    Spawn,
+}
+
 pub struct Function {
+    pub asynchronous: bool,
     pub symbol: String,
     pub result: Type,
     pub errors: Vec<Type>,

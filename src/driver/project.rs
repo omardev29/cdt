@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     backend::rust::{Emission, SourceMap},
-    cli::{Mode, Options},
+    cli::{Mode, Options, Runtime},
     stdlib,
 };
 
@@ -37,7 +37,7 @@ const APP_LOCK_DEPS: &str = r#"dependencies = [
 ]
 "#;
 
-pub fn write(root: &Path, rust: &Emission, optimization: &str) -> io::Result<()> {
+pub fn write(root: &Path, rust: &Emission, optimization: &str, runtime: Runtime) -> io::Result<()> {
     let lto = if matches!(optimization, "s" | "z") {
         "fat"
     } else {
@@ -51,7 +51,17 @@ pub fn write(root: &Path, rust: &Emission, optimization: &str) -> io::Result<()>
     fs::create_dir(root.join("src"))?;
     fs::write(root.join("src/main.rs"), &rust.source)?;
     fs::write(root.join("source-map.tsv"), rust.source_map.serialize())?;
-    let (dependency, lock) = if rust.std_modules.is_empty() {
+    if runtime.minimal() {
+        super::minimal::write(root, runtime, &rust.std_modules)?;
+    }
+    let (dependency, lock) = if runtime.minimal() && rust.std_modules.contains("libm") {
+        (
+            "\n[dependencies]\nlibm = { path = \"libm\", default-features = false }\n".into(),
+            format!(
+                "{LOCK_HEADER}{APP_LOCK_PACKAGE}dependencies = [\n \"libm\",\n]\n\n[[package]]\nname = \"libm\"\nversion = \"0.2.16\"\n"
+            ),
+        )
+    } else if runtime.minimal() || rust.std_modules.is_empty() {
         (String::new(), format!("{LOCK_HEADER}{APP_LOCK_PACKAGE}"))
     } else {
         let features = rust
@@ -68,10 +78,15 @@ pub fn write(root: &Path, rust: &Emission, optimization: &str) -> io::Result<()>
         (dependency, lock)
     };
     fs::write(root.join("Cargo.lock"), lock)?;
+    let dev_panic = if runtime.minimal() {
+        "\npanic = \"abort\""
+    } else {
+        ""
+    };
     fs::write(
         root.join("Cargo.toml"),
         format!(
-            "{MANIFEST}{dependency}\n[profile.dev]\nopt-level = {optimization}\n\n[profile.release]\nopt-level = {optimization}\nlto = \"{lto}\"\ncodegen-units = 1\nstrip = \"symbols\"\npanic = \"abort\"\n"
+            "{MANIFEST}{dependency}\n[profile.dev]\nopt-level = {optimization}{dev_panic}\n\n[profile.release]\nopt-level = {optimization}\nlto = \"{lto}\"\ncodegen-units = 1\nstrip = \"symbols\"\npanic = \"abort\"\n"
         ),
     )
 }

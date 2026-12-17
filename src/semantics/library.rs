@@ -220,6 +220,16 @@ impl Checker<'_> {
                 self.check_cli_app(position)?;
                 (Type::INT, Vec::new())
             }
+            (ThreadJoin, [handle]) => {
+                let handle = self.expression(handle, None, guaranteed)?;
+                let Type::Thread(item, _) = handle.ty else {
+                    return Err(Diagnostic::new(
+                        handle.position,
+                        "thread.join needs an owned thread handle",
+                    ));
+                };
+                (item.ty(), vec![handle])
+            }
             (Seeded, [seed]) => (
                 Type::Rng,
                 vec![self.expect(seed, Type::Number(Number::U64), guaranteed)?],

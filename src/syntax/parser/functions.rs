@@ -72,7 +72,7 @@ impl Parser {
             if exported
                 && !matches!(
                     self.peek().kind,
-                    Kind::Func | Kind::Const | Kind::Constexpr | Kind::Inline
+                    Kind::Func | Kind::Async | Kind::Const | Kind::Constexpr | Kind::Inline
                 )
             {
                 return Err(Diagnostic::new(
@@ -80,8 +80,22 @@ impl Parser {
                     "expected an exportable declaration",
                 ));
             }
-            if self.peek().kind == Kind::Func {
-                let function = self.function(exported, false)?;
+            if matches!(self.peek().kind, Kind::Async | Kind::Func) {
+                let asynchronous = self.take_if(&Kind::Async);
+                if self.peek().kind != Kind::Func {
+                    return Err(Diagnostic::new(
+                        self.peek().position,
+                        "expected 'func' after 'async'",
+                    ));
+                }
+                let mut function = self.function(exported, false)?;
+                function.asynchronous = asynchronous;
+                if asynchronous && function.name == "main" {
+                    return Err(Diagnostic::new(
+                        function.position,
+                        "main is synchronous; use std.task.run to start a coroutine",
+                    ));
+                }
                 if function.name == "main" {
                     if script
                         || module
@@ -219,6 +233,7 @@ impl Parser {
         };
         self.type_variables.clear();
         Ok(Function {
+            asynchronous: false,
             generics,
             exported,
             member: None,

@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
 pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] [--name NAME] [DIRECTORY]\n    cdt add REPOSITORY [--as ALIAS] [--rev COMMIT]\n    cdt vendor REPOSITORY [--as ALIAS] [--rev COMMIT]\n\n\
+    --runtime=PROFILE    Select hosted, libc, or bare\n\
     --script             Treat the file as top-level statements\n\
     --release            Build the native executable in release mode\n\
     -O0..-O3, -Os, -Oz   Set Rust's optimization level\n\
@@ -29,7 +30,29 @@ pub enum Mode {
     Check,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Runtime {
+    Hosted,
+    Libc,
+    Bare,
+}
+
+impl Runtime {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hosted => "hosted",
+            Self::Libc => "libc",
+            Self::Bare => "bare",
+        }
+    }
+
+    pub fn minimal(self) -> bool {
+        self != Self::Hosted
+    }
+}
+
 pub struct Options {
+    pub runtime: Runtime,
     pub locked: bool,
     pub edition: Option<u16>,
     pub input: PathBuf,
@@ -46,6 +69,7 @@ pub struct Options {
 impl Options {
     pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
         Self {
+            runtime: Runtime::Hosted,
             locked: false,
             edition: None,
             input,
@@ -74,6 +98,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     let mut flags = true;
     let mut configured = BTreeMap::new();
     let mut locked = false;
+    let mut runtime = None;
+    let mut deny_unsafe = false;
     let mut edition = None;
     while let Some(argument) = args.next() {
         match (flags, argument.to_str()) {
@@ -83,7 +109,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             (true, Some("--script")) => script = true,
             (true, Some("--release")) => release = true,
             (true, Some("-verbose-rust")) => verbose = true,
-            (true, Some("--deny-unsafe")) => {}
+            (true, Some("--deny-unsafe")) => deny_unsafe = true,
+            (true, Some(flag)) if flag.starts_with("--runtime=") => {
+                if runtime.is_some() {
+                    return Err("'--runtime' was provided more than once".into());
+                }
+                runtime = Some(match &flag["--runtime=".len()..] {
+                    "hosted" => Runtime::Hosted,
+                    "libc" => Runtime::Libc,
+                    "bare" => Runtime::Bare,
+                    _ => return Err("unsupported runtime; use hosted, libc, or bare".into()),
+                });
+            }
             (true, Some("--locked")) => locked = true,
             (true, Some("-std=2027")) => edition = Some(2027),
             (true, Some("-R")) => mode = set_mode(mode, Mode::Emit)?,
@@ -161,7 +198,27 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     if output.is_some() && mode == Mode::Check {
         return Err("'-o' cannot be used with '--check'".into());
     }
+    let runtime = runtime.unwrap_or(Runtime::Hosted);
+    if runtime.minimal()
+        && !cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))
+    {
+        return Err(format!(
+            "--runtime={} currently requires x86_64-unknown-linux-gnu",
+            runtime.name()
+        ));
+    }
+    if runtime.minimal() && deny_unsafe {
+        return Err(format!(
+            "--runtime={} requires a platform I/O boundary that uses unsafe Rust",
+            runtime.name()
+        ));
+    }
     Ok(Action::Compile(Options {
+        runtime,
         locked,
         edition,
         input: match input {

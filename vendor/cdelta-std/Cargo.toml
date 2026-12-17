@@ -6,7 +6,7 @@ rust-version = "1.100"
 publish = false
 
 [features]
-default = ["collections", "console", "files", "math", "random", "range", "text", "time", "cli", "schedule", "watchsys"]
+default = ["collections", "console", "files", "math", "random", "range", "text", "time", "cli", "schedule", "watchsys", "thread", "task"]
 collections = []
 console = []
 files = []
@@ -18,3 +18,5 @@ time = []
 cli = []
 schedule = []
 watchsys = []
+thread = []
+task = []

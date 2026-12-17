@@ -97,3 +97,37 @@ fn rejects_truthiness_for_non_scalar_resources_and_non_boolean_nor() {
         );
     }
 }
+
+#[test]
+fn rejects_borrowed_thread_arguments_and_async_calls_without_a_runtime_boundary() {
+    for (source, message) in [
+        (
+            "import std.thread\nfunc worker(text: str) -> void:\n\tprintln(text)\nauto job = thread.spawn(worker, \"text\")\n",
+            "cannot cross a thread boundary",
+        ),
+        (
+            "import std.thread\nfunc worker() -> void:\n\tprintln(1)\nauto job = thread.spawn(worker)\nthread.join(job)\nthread.join(job)\n",
+            "move",
+        ),
+        (
+            "async func answer() -> int:\n\treturn 42\nprintln(answer())\n",
+            "needs await or task.run",
+        ),
+        (
+            "async func answer() -> int:\n\treturn 42\nprintln(await answer())\n",
+            "await is only valid inside an async function",
+        ),
+        (
+            "import std.task\nfunc answer() -> int:\n\treturn 42\nprintln(task.run(answer()))\n",
+            "expected a call to an async function",
+        ),
+    ] {
+        let check = Case::new(source).cdt(&["--script", "--check", "program.cdt"]);
+        assert!(!check.status.success(), "{source}");
+        assert!(
+            stderr(&check).contains(message),
+            "{source}\n{}",
+            stderr(&check)
+        );
+    }
+}

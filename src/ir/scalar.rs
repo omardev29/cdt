@@ -125,6 +125,7 @@ pub enum Type {
     Planner,
     Watcher,
     WatchEvent,
+    Thread(Atom, usize),
     TextSplit,
     Number(Number),
     Bool,
@@ -182,6 +183,7 @@ impl fmt::Display for Type {
             Self::Planner => out.write_str("Planner"),
             Self::Watcher => out.write_str("Watcher"),
             Self::WatchEvent => out.write_str("WatchEvent"),
+            Self::Thread(item, _) => write!(out, "Thread[{item}]"),
             Self::TextSplit => out.write_str("text split iterator"),
             Self::Void => out.write_str("void"),
             Self::Conversion(number) => write!(out, "Result[{number}, ConversionError]"),
@@ -377,6 +379,7 @@ impl Type {
                 | Self::Planner
                 | Self::Watcher
                 | Self::WatchEvent
+                | Self::Thread(..)
                 | Self::Class(_)
         )
     }
@@ -406,6 +409,7 @@ impl Type {
             | Self::Planner
             | Self::Watcher
             | Self::WatchEvent
+            | Self::Thread(..)
             | Self::TextSplit
             | Self::Void
             | Self::Conversion(_) => false,

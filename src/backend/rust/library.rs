@@ -27,6 +27,7 @@ impl Emitter {
         ty: Type,
     ) -> String {
         use Native::*;
+        let deferred = std::mem::take(&mut self.deferred_output);
         let raw: Vec<_> = values.iter().map(|value| self.expression(value)).collect();
         let text = |index: usize| {
             if values[index].ty == Type::String {
@@ -56,6 +57,8 @@ impl Emitter {
             | ScheduleTzVersion => "schedule",
             Watch | WatchPoll | WatchPath | WatchKind => "watchsys",
             CliRun | CliRegister | CliMetadata => "cli",
+            ThreadSpawn | ThreadJoin => "thread",
+            TaskRun | TaskYield => "task",
             Seeded | Random | TryRandom | SeedRandom | SeedTryRandom => "random",
             CheckedAdd | CheckedDiv | CheckedMul => "math",
             NonEmpty | Abs | Sqrt | Round | Trunc | Min | Max | Clamp => "",
@@ -64,9 +67,46 @@ impl Emitter {
             self.std_modules.insert(module);
         }
         match op {
+            ThreadSpawn | TaskRun => unreachable!("concurrent calls lower as function calls"),
+            ThreadJoin => {
+                self.fatal = true;
+                let call = format!(
+                    r#"({}).join().unwrap_or_else(|_| cdt_fatal("thread worker panicked"))"#,
+                    raw[0]
+                );
+                self.propagating(&call, None)
+            }
+            TaskYield => "cdelta_std::task::yield_now().await".into(),
             NonEmpty => format!("!({}).is_empty()", raw[0]),
             Print | Println => {
+                if self.runtime.minimal()
+                    && let E::Literal(literal) = &values[0].kind
+                {
+                    let mut literal = match literal {
+                        Literal::Boolean(value) => value.to_string(),
+                        Literal::Integer(value) => value.to_string(),
+                        Literal::Float(value) if values[0].ty == Type::Number(Number::F32) => {
+                            (*value as f32).to_string()
+                        }
+                        Literal::Float(value) => value.to_string(),
+                        Literal::Text(value) => value.clone(),
+                    };
+                    if op == Println {
+                        literal.push('\n');
+                    }
+                    let fd = if matches!(stream, OutputStream::Stdout) {
+                        1
+                    } else {
+                        2
+                    };
+                    return if deferred && fd == 1 {
+                        format!("cdelta_std::console::deferred({literal:?}.as_bytes())")
+                    } else {
+                        format!("cdelta_std::console::literal({fd}, {literal:?}.as_bytes())")
+                    };
+                }
                 let function = match stream {
+                    OutputStream::Stdout if deferred => "buffer_stdout",
                     OutputStream::Stdout => "write_stdout",
                     OutputStream::Stderr => "write_stderr",
                 };

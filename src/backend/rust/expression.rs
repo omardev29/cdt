@@ -159,6 +159,7 @@ impl Emitter {
                 )
             }
             ExpressionKind::Call {
+                mode: call_mode,
                 symbol,
                 evaluated,
                 fixed,
@@ -170,17 +171,38 @@ impl Emitter {
                     let mode = parameter.map_or(UseMode::Read, |parameter| {
                         self.function_modes[symbol][parameter]
                     });
+                    let spawned = *call_mode == crate::ir::CallMode::Spawn;
                     let prefix = match (value.ty, mode) {
+                        _ if spawned => "",
                         (ty, UseMode::Read) if ty.owned() => "&",
                         (ty, UseMode::Modify) if ty.owned() => "&mut ",
                         _ => "",
                     };
+                    let mutable = if spawned && value.ty.owned() && mode == UseMode::Modify {
+                        "mut "
+                    } else {
+                        ""
+                    };
                     expression.push_str(&format!(
-                        "let v_{temporary} = {prefix}({}); ",
+                        "let {mutable}v_{temporary} = {prefix}({}); ",
                         self.expression(value)
                     ));
                 }
-                let mut arguments: Vec<_> = fixed.iter().map(|arg| self.expression(arg)).collect();
+                let mut arguments: Vec<_> = fixed
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| {
+                        let expression = self.expression(arg);
+                        if *call_mode == crate::ir::CallMode::Spawn && arg.ty.owned() {
+                            return match self.function_modes[symbol][index] {
+                                UseMode::Read => format!("&({expression})"),
+                                UseMode::Modify => format!("&mut ({expression})"),
+                                UseMode::Consume => expression,
+                            };
+                        }
+                        expression
+                    })
+                    .collect();
                 if let Some(tail) = variadic {
                     let tail = tail
                         .iter()
@@ -189,7 +211,22 @@ impl Emitter {
                         .join(", ");
                     arguments.push(format!("&[{tail}]"));
                 }
-                let call = self.propagating(&format!("{symbol}({})", arguments.join(", ")), None);
+                let call = format!("{symbol}({})", arguments.join(", "));
+                let call = match call_mode {
+                    crate::ir::CallMode::Sync => self.propagating(&call, None),
+                    crate::ir::CallMode::Await => self.propagating(&format!("{call}.await"), None),
+                    crate::ir::CallMode::Run => {
+                        self.std_modules.insert("task");
+                        self.propagating(&format!("cdelta_std::task::run({call})"), None)
+                    }
+                    crate::ir::CallMode::Spawn => {
+                        self.std_modules.insert("thread");
+                        self.fatal = true;
+                        format!(
+                            r#"cdelta_std::thread::spawn(move || {call}).unwrap_or_else(|_| cdt_fatal("could not start native thread"))"#
+                        )
+                    }
+                };
                 expression.push_str(&format!("{call} }}"));
                 expression
             }
@@ -371,6 +408,15 @@ impl Emitter {
             Subtract if float => "-",
             Multiply if float => "*",
             Divide if float => "/",
+            Remainder if float && self.runtime.minimal() => {
+                self.std_modules.insert("libm");
+                let method = if number == Some(Number::F32) {
+                    "fmodf"
+                } else {
+                    "fmod"
+                };
+                return format!("::libm::{method}({left}, {right})");
+            }
             Remainder if float => "%",
             Add => return self.checked(&left, "checked_add", &right, "integer overflow"),
             Subtract => return self.checked(&left, "checked_sub", &right, "integer overflow"),
@@ -402,7 +448,17 @@ impl Emitter {
             }
             Power => {
                 self.fatal = true;
-                return power(&left, &right, number.unwrap(), right_number.unwrap());
+                let exponent = right_number.unwrap();
+                if self.runtime.minimal() && exponent.floating() {
+                    self.std_modules.insert("libm");
+                }
+                return power(
+                    &left,
+                    &right,
+                    number.unwrap(),
+                    exponent,
+                    self.runtime.minimal(),
+                );
             }
             _ => unreachable!("invalid binary operator"),
         };
@@ -428,7 +484,7 @@ pub(super) fn literal_rust(literal: &Literal, ty: Type) -> String {
     }
 }
 
-fn power(left: &str, right: &str, number: Number, exponent: Number) -> String {
+fn power(left: &str, right: &str, number: Number, exponent: Number, minimal: bool) -> String {
     let ty = number.rust();
     if exponent.floating() {
         let wider = if number == Number::F64 || exponent == Number::F64 {
@@ -436,8 +492,14 @@ fn power(left: &str, right: &str, number: Number, exponent: Number) -> String {
         } else {
             "f32"
         };
+        let calculate = if minimal {
+            let method = if wider == "f32" { "powf" } else { "pow" };
+            format!("::libm::{method}(cdt_l as {wider}, cdt_r as {wider})")
+        } else {
+            format!("(cdt_l as {wider}).powf(cdt_r as {wider})")
+        };
         return format!(
-            "{{ let cdt_l = {left}; let cdt_r = {right}; if cdt_r.is_nan() || cdt_r < 0.0 {{ cdt_fatal(\"invalid power exponent\") }} (cdt_l as {wider}).powf(cdt_r as {wider}) as {ty} }}"
+            "{{ let cdt_l = {left}; let cdt_r = {right}; if cdt_r.is_nan() || cdt_r < 0.0 {{ cdt_fatal(\"invalid power exponent\") }} {calculate} as {ty} }}"
         );
     }
     let multiply = |left: &str, right: &str| {

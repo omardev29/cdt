@@ -109,9 +109,14 @@ fn block(body: &[Statement], effects: &HashMap<String, Errors>) -> Errors {
 fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Errors) {
     match &value.kind {
         E::Call {
-            symbol, evaluated, ..
+            symbol,
+            evaluated,
+            mode,
+            ..
         } => {
-            errors.extend(effects.get(symbol).into_iter().flatten().copied());
+            if *mode != crate::ir::CallMode::Spawn {
+                errors.extend(effects.get(symbol).into_iter().flatten().copied());
+            }
             for (_, argument) in evaluated {
                 visit(argument, effects, errors);
             }
@@ -160,6 +165,18 @@ fn visit(value: &Expression, effects: &HashMap<String, Errors>, errors: &mut Err
         } => {
             visit(left, effects, errors);
             visit(right, effects, errors);
+        }
+        E::Native(crate::ir::Native::ThreadJoin, args, _) => {
+            if let Type::Thread(_, id) = args[0].ty {
+                errors.extend(
+                    effects
+                        .get(&format!("fn_{id}"))
+                        .into_iter()
+                        .flatten()
+                        .copied(),
+                );
+            }
+            visit(&args[0], effects, errors);
         }
         E::Native(_, args, _) | E::Interpolate(args) => {
             for arg in args {

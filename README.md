@@ -199,3 +199,17 @@ loops and use proven ranges for fixed-array reads. Rust still receives its
 matching profile. The source checker reports a demonstrable integer
 overflow on an unconditional path even at `-O0`. The runtime still checks
 data-dependent arithmetic and paths the checker cannot establish. [Reproduce the benchmarks](benchmarks/README.md)
+
+### Minimal Linux executables
+
+On Linux x86-64 use `--runtime=libc` for prelude-only programs using the
+system C library, or `--runtime=bare` for direct Linux syscalls.
+
+```sh
+cdt --release -Oz --runtime=bare examples/hello.cdt -o hello
+./hello
+```
+
+See the [runtime and concurrency contracts](docs/standard-2027.md#concurrency)
+for the optional hosted `std.thread` and `std.task` modules and the minimal
+runtime restrictions.

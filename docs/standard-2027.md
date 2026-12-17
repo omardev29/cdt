@@ -843,3 +843,51 @@ Console output, console input, and `random` are available in the prelude. Other 
   `.try_random` methods follow the same interval and error rules as the
   corresponding module functions, with independent state. Prelude randomness initializes
   its state lazily from the operating system.
+
+## Concurrency
+
+On the hosted runtime, `import std.thread` provides
+`thread.spawn(worker, arguments...)` and `thread.join(handle)`. The worker
+is a named synchronous function with fixed arity. Its arguments evaluate on
+the caller before the native thread begins. Owned arguments move into that
+thread. Numeric values, booleans, ranges, owned strings, and arrays of eligible
+elements can cross the boundary. Worker results are `void` or eligible scalar
+values. Borrowed strings, references, and shared mutable objects are rejected.
+Rust also verifies the thread boundary when building the generated program.
+
+A handle has one owner. Joining consumes it, waits, and returns the worker
+result. A typed worker error propagates from `join` and can be caught by the
+caller. Dropping an unjoined handle waits for completion and discards the
+result, including any typed worker error. The implementation uses native
+Rust threads. Failure to create the thread is a fatal runtime error.
+
+Declare a free coroutine using `async func` and call another coroutine
+inside it with `await work(...)`. For the ordinary synchronous `main`, call
+`task.run(work(...))` after `import std.task`. The operand of either operation
+is a direct async call. The executor polls on the calling thread, parks when a
+future is pending, and resumes on wake. `await task.yield_now()` provides a
+cooperative suspension point. Awaiting and running propagate typed errors under
+the ordinary call rules. Standard synchronous I/O and thread joins still block
+the calling thread. There is no implicit spawning or detached execution.
+
+## Runtime profiles
+
+The hosted runtime is the default. On Linux x86-64 GNU, `--runtime=libc`
+emits a Rust `no_std` program using the system C library for platform I/O,
+allocation and startup. `--runtime=bare` emits a Rust `no_std` program with
+a Linux entry point, direct kernel syscalls, and no dynamic interpreter or
+C library. Both profiles accept the same prelude calls and reject standard
+module imports, including imports in source dependencies. `-R` exports a
+standalone Cargo project for the chosen runtime. `--deny-unsafe` requires
+the hosted runtime because the minimal profiles contain a platform ABI
+boundary.
+
+Small deterministic output lowers to bytes with lengths known at compile
+time. Dynamic input checks UTF-8, numeric ranges and the requested type.
+Dynamic output retains the ordinary typed formatting rules. The minimal
+runtime may batch discarded writes to stdout inside loops. It flushes before
+an input prompt, a checked write, a write to stderr, or program exit.
+Platform writes handle interruptions and short writes. Dynamic floating
+power and remainder use a vendored `no_std` math implementation in the
+minimal profiles. A size-focused build that never needs it has no such
+dependency.
