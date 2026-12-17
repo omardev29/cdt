@@ -294,7 +294,7 @@ impl Discovery<'_> {
     }
 }
 
-pub fn audit(metadata: &Value, root: &str) -> Result<(), String> {
+pub fn audit(metadata: &Value, root: &str) -> Result<Vec<String>, String> {
     let nodes = metadata["resolve"]["nodes"]
         .as_array()
         .ok_or("unsafe inspection needs the resolved Cargo graph")?;
@@ -303,6 +303,7 @@ pub fn audit(metadata: &Value, root: &str) -> Result<(), String> {
         .ok_or("unsafe inspection needs Cargo package sources")?;
     let mut pending = vec![root];
     let mut seen = HashSet::new();
+    let mut inspect_expansions = Vec::new();
     while let Some(id) = pending.pop() {
         if !seen.insert(id) {
             continue;
@@ -349,8 +350,9 @@ pub fn audit(metadata: &Value, root: &str) -> Result<(), String> {
         .parent()
         .ok_or("missing dependency source directory")?;
         inspect_directory(directory)?;
+        inspect_expansions.push(id.to_owned());
     }
-    Ok(())
+    Ok(inspect_expansions)
 }
 
 fn inspect_directory(directory: &Path) -> Result<(), String> {
@@ -386,21 +388,48 @@ fn inspect_directory(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub fn audit_expansion(id: &str, source: &[u8]) -> Result<(), String> {
+    let source = std::str::from_utf8(source).map_err(|error| {
+        format!("--deny-unsafe cannot read Rust macro expansions in {id}: {error}")
+    })?;
+    let tokens = source
+        .parse::<proc_macro2::TokenStream>()
+        .map_err(|error| {
+            format!("--deny-unsafe cannot tokenize Rust macro expansions in {id}: {error}")
+        })?;
+    if privileged_tokens(tokens) {
+        return Err(format!(
+            "--deny-unsafe rejected unsafe code in expanded Rust for {id}"
+        ));
+    }
+    Ok(())
+}
+
 fn privileged_tokens(tokens: proc_macro2::TokenStream) -> bool {
-    tokens.into_iter().any(|token| match token {
-        proc_macro2::TokenTree::Group(group) => privileged_tokens(group.stream()),
-        proc_macro2::TokenTree::Ident(ident) => matches!(
-            ident.to_string().as_str(),
-            "unsafe"
-                | "extern"
-                | "include"
-                | "global_asm"
-                | "asm"
-                | "link_name"
-                | "link_section"
-                | "no_mangle"
-                | "export_name"
-        ),
-        _ => false,
-    })
+    use proc_macro2::TokenTree::{Group, Ident};
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        let privileged = match token {
+            Group(group) => privileged_tokens(group.stream()),
+            Ident(ident) if ident == "extern" => {
+                !matches!(tokens.peek(), Some(Ident(next)) if next == "crate")
+            }
+            Ident(ident) => matches!(
+                ident.to_string().as_str(),
+                "unsafe"
+                    | "include"
+                    | "global_asm"
+                    | "asm"
+                    | "link_name"
+                    | "link_section"
+                    | "no_mangle"
+                    | "export_name"
+            ),
+            _ => false,
+        };
+        if privileged {
+            return true;
+        }
+    }
+    false
 }

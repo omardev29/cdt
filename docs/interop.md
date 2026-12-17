@@ -24,7 +24,7 @@ Imports resolve Cargo aliases, including names with hyphens normalized to unders
 
 Unresolved generics, traits, borrowed returns, public macros, external re-exports beyond the discovered metadata, async functions, and unsafe signatures can require an adapter. An ordinary Rust crate with a compatible facade can serve as that adapter. For example, a facade can select a concrete instantiation of `serde_json::from_str` and export a non-generic function. The automatic path requires no changes to a compatible upstream crate.
 
-`--deny-unsafe` conservatively inspects sources in the resolved Cargo graph and rejects unsafe tokens, build scripts, procedural macros, native linkage declarations, and unresolved source inclusions. This source policy can reject inactive code. The policy currently lacks a complete audit of active Rust macro expansions.
+`--deny-unsafe` conservatively inspects sources in the resolved Cargo graph and rejects unsafe tokens, build scripts, procedural macros, native linkage declarations, and unresolved source inclusions. This source policy can reject inactive code. It also asks the pinned Rust compiler for active expansions and checks them before accepting the graph.
 
 ## C headers and local libraries
 

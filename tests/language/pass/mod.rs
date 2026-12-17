@@ -282,3 +282,6 @@ mod optimization;
 mod stress;
 
 mod services;
+
+#[cfg(target_arch = "x86_64")]
+mod foreign;

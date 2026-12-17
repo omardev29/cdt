@@ -338,3 +338,34 @@ extern "C" int32_t run_bridge(int32_t value) {
     );
     stdout(&case, &format!("{}\n", n * 3));
 }
+
+#[test]
+fn strict_rust_policy_checks_the_compilers_expanded_sources() {
+    let case =
+        Case::new("import rust.kit.identity\nfunc main() -> void:\n\tprintln(identity(9))\n");
+    manifest(&case, "");
+    write(
+        &case,
+        "kit/Cargo.toml",
+        "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write(
+        &case,
+        "kit/src/lib.rs",
+        "#[path = \"../../extra.rs\"]\nmod extra;\npub use extra::identity;\n",
+    );
+    write(
+        &case,
+        "extra.rs",
+        "pub fn identity(value: i32) -> i32 { unsafe { std::ptr::read(&value) } }\n",
+    );
+    success(case.cdt(&["add", "--rust", "--path", "kit"]));
+    stdout(&case, "9\n");
+    let rejected = case.cdt(&["--check", "--deny-unsafe"]);
+    assert!(!rejected.status.success());
+    assert!(
+        stderr(&rejected).contains("expanded") && stderr(&rejected).contains("unsafe"),
+        "{}",
+        stderr(&rejected)
+    );
+}

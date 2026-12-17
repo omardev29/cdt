@@ -101,7 +101,33 @@ impl RustProject {
             .ok_or("the project's Cargo.toml must define a Cargo package")?
             .to_owned();
         if strict {
-            super::rustdoc::audit(&metadata, &package)?;
+            let scanned = super::rustdoc::audit(&metadata, &package)?;
+            if !scanned.is_empty() {
+                let scratch = crate::driver::scratch::Scratch::new(&std::env::temp_dir())
+                    .map_err(|error| error.to_string())?;
+                for id in scanned {
+                    let expanded = capture(
+                        cargo_command()
+                            .current_dir(root)
+                            .env("RUSTC_BOOTSTRAP", "1")
+                            .args([
+                                "rustc",
+                                "--offline",
+                                "--locked",
+                                "--lib",
+                                "-p",
+                                &id,
+                                "--target",
+                                target,
+                                "--target-dir",
+                            ])
+                            .arg(scratch.path())
+                            .args(["--", "-Zunpretty=expanded"]),
+                        &format!("--deny-unsafe inspecting expanded Rust in {id}"),
+                    )?;
+                    super::rustdoc::audit_expansion(&id, &expanded)?;
+                }
+            }
         }
         Ok(Self {
             root: root.into(),
