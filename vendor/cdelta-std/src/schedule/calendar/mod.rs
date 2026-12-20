@@ -190,6 +190,23 @@ mod tests {
     }
 
     #[test]
+    fn eastern_alias_uses_new_york_offsets_in_winter_and_summer() {
+        for zone in ["America/New_York", "US/Eastern"] {
+            let cron = Cron::parse("0 9 * * *", zone).unwrap();
+            for (start, next) in [
+                ("2027-01-03T00:00:00Z", "2027-01-03T14:00:00Z"),
+                ("2027-07-03T00:00:00Z", "2027-07-03T13:00:00Z"),
+            ] {
+                assert_eq!(
+                    cron.next_after(timestamp(start).unwrap()),
+                    Some(timestamp(next).unwrap()),
+                    "{zone} from {start}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn skips_spring_gap_and_fires_once_during_the_fall_fold() {
         let cron = Cron::parse("30 2 * * *", "Europe/Madrid").unwrap();
         for (start, next) in [
