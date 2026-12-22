@@ -220,8 +220,24 @@ runtime restrictions.
 
 ## Verification and contracts
 
-Use `--verify=kani` to check generated Rust with an explicit harness and
-get a JSON result. With `--contracts`, cdt checks `@requires` and
-`@ensures` in builds and can generate contract harnesses. The
-`--export-lean` extension emits a model for small pure contracted
-functions. See the [verification guide](docs/verification.md).
+Save as `app.cdt`. The caller must satisfy `@requires`. Every normal return must satisfy `@ensures`.
+
+```cdelta
+@requires(x >= 0 and x <= 100)
+@ensures(result > x)
+func increment(x: int) -> int:
+	return x + 1
+func main() -> void:
+	println(increment(6))
+```
+
+With cdt installed, choose any check. Kani needs rustup and Kani 0.68.0. Lean needs [Lean 4.19.0](https://github.com/leanprover/lean4/releases/tag/v4.19.0) on `PATH`.
+
+```sh
+cdt --contracts app.cdt -o app && ./app                  # Runtime check for 6
+cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup  # Once
+cdt --contracts --verify=kani app.cdt                    # Expect "outcome":"verified"
+cdt --export-lean app.cdt -o Model.lean && lean Model.lean  # Fresh file, expect exit 0
+```
+
+Kani checks generated Rust for all 101 allowed inputs here. Lean proves the scalar model. [Scope, limits and troubleshooting](docs/verification.md).

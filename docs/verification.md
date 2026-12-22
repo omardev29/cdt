@@ -1,100 +1,326 @@
-# Verification on Linux
+# Verification on Linux with cdt 0.14
 
-cdt 0.13 adds optional Kani verification of generated Rust. cdt 0.14 adds
-checked contracts and an experimental Lean 4 model exporter. Verification
-reports apply to the selected harnesses, tool versions, bounds and model.
-The language edition and ordinary Cargo build require neither tool.
+A contract states what a caller must supply and what a function promises on
+normal return. Start with the same source for all three checks. Each answers
+a different question.
 
-## Verify generated Rust with Kani
+| Check | What passes | What remains open |
+| --- | --- | --- |
+| Run a build with `--contracts` | Every executed contract check passed on this run | Other inputs, branches and callers |
+| `--contracts --verify=kani` | The selected harnesses passed Kani's checks on generated hosted Rust under their assumptions and bounds | Unselected callers, other builds, real thread schedules and behavior outside the model |
+| `--export-lean` followed by `lean` | Lean checked a theorem about each exported scalar definition for every input satisfying its hypotheses | Whether those inputs exist and whether compilation preserves the model |
 
-Install the supported verifier.
+There is no meaningful single percentage of the language verified. The unit
+of coverage is a harness or a theorem. For example, a contract on a helper
+called by `main` can pass both tools even if `main` calls it incorrectly.
 
-```sh
-cargo install --locked kani-verifier --version 0.68.0
-cargo kani setup
-```
+## Setup
 
-With a free C∆ function named `increment` as the first function in the
-module, emit the Rust with `cdt -O0 -R` to see its generated symbol and
-signature. A Rust harness attached to that source can call it as follows.
+Start with [cdt installed](../README.md#install-with-cargo) on Linux. The
+reference build uses Rust and Cargo 1.100.1. Runtime contracts need only
+the normal toolchain. Both verification tools are optional and independent.
 
-```rust
-#[kani::proof]
-fn increment_is_monotone() {
-    let n: i64 = kani::any();
-    kani::assume(n < i64::MAX);
-    assert!(matches!(super::fn_0(n), Ok(result) if result > n));
-}
-```
+* **Kani** needs rustup, Cargo and the exact supported Kani release. From
+  outside the checkout, run the following once with network access. This
+  avoids inheriting the repository's offline Cargo source configuration.
 
-```sh
-cdt --verify=kani --harness-file proofs.rs --harness increment_is_monotone --unwind 10 app.cdt
-```
+  ```sh
+  cargo install --locked kani-verifier --version 0.68.0
+  cargo kani setup
+  cargo kani --version
+  ```
 
-cdt produces one JSON report on stdout. `verified` requires a successful
-Kani run with reported checks. `counterexample` identifies failed
-properties. `inconclusive` covers exhausted unwinding, unknown results,
-unsatisfiable coverage objectives, or unavailable verification tooling.
-The latter two outcomes exit with status 1. Kani locations in generated C∆
-code map back to source when the location is available. The report includes
-the selected tool, edition, target, profile, unwind setting and modeled
-assumptions. Put the complete symbolic domain in hand-written harness
-assumptions. The proof profile uses hosted Rust at `-O0` and represents C∆
-fatal failures as panics that Kani can detect.
+  Put Cargo's bin directory (usually `~/.cargo/bin`) on `PATH`. Setup
+  provisions the verifier toolchain, including its nightly Rust and CBMC
+  (6.11.0 in the reference run). cdt invokes `cargo kani` offline, using
+  `CARGO` if set. Make dependencies available before running a proof.
+* **Lean** needs [Lean 4.19.0](https://github.com/leanprover/lean4/releases/tag/v4.19.0)
+  to check the file. Extract the Linux archive with `tar --zstd` and add
+  its `bin` to `PATH`, or use an existing elan installation with
+  `elan toolchain install leanprover/lean4:v4.19.0` and
+  `elan run leanprover/lean4:v4.19.0 lean Model.lean`. Check the active
+  version with `lean --version`. The output imports `Lean` and needs no
+  Mathlib project. cdt can emit the file without Lean installed.
 
-This profile is intended for bounded sequential verification. Treat a
-result using modeled platform functions, concurrency, or external code
-as evidence within the stated model. The checked compiler and its lowering
-remain part of the proof boundary.
+## One example from source to proof
 
-## Checked contracts
-
-Use `--contracts` to enable annotations on ordinary synchronous functions
-with concrete `int` or `bool` inputs and `int`, `bool`, or `void` results.
-Predicates use parameters, literals, checked integer arithmetic and
-Boolean operations. `result` is available in postconditions for functions
-that return a value.
+Save this as `app.cdt` using tabs for indentation.
 
 ```cdelta
 @requires(x >= 0 and x <= 100)
 @ensures(result > x)
 func increment(x: int) -> int:
 	return x + 1
-
 func main() -> void:
 	println(increment(6))
 ```
 
-`@requires` checks before body effects. `@ensures` checks every normal
-return after evaluating its return value once, and checks normal
-fallthrough from a void function. Predicates refer to the entry values of
-parameters. Typed errors use their ordinary path. A contract violation is
-fatal in every runtime profile.
-
 ```sh
-cdt --contracts --verify=kani app.cdt
+cdt --contracts --check app.cdt
+cdt --contracts app.cdt -o app && ./app
+cdt --contracts --verify=kani app.cdt > report.json
+cdt --export-lean app.cdt -o Model.lean && lean Model.lean
 ```
 
-With no `--harness-file`, cdt generates a body harness per contracted
-function. These harnesses assume the declared preconditions, check that
-the symbolic domain is reachable and execute the real checked body.
-Calls made from a harness still check the callee's preconditions. For
-example, a separate harness calling `increment` with an unrestricted
-integer exposes the missing caller obligation. An ordinary manual harness
-can prove any property supported by the generated Rust and Kani.
+The first command checks source validity. The second prints `7`. Kani
+checks all 101 permitted values symbolically and reports `verified`.
+Lean exits successfully after proving strict increase and range safety.
+Neither property distinguishes adding one from adding two. To specify
+the exact answer, add `@ensures(result == x + 1)` before `func`.
 
-## Experimental Lean export
+### Try breaking one thing at a time
 
-```sh
-cdt --export-lean app.cdt -o Model.lean
-lean Model.lean
+Start each row from the original example. Use a fresh Lean output name
+each time. The table assumes `main` still calls `increment(6)` unless stated.
+
+| Change | Runtime | Automatic Kani | Lean |
+| --- | --- | --- | --- |
+| Call `increment(101)` in `main` | Precondition fails | Still verifies the helper | Same theorem |
+| Replace `>` in the postcondition with `<` | Postcondition fails | Counterexample | Proof fails |
+| Remove the entire `@requires` line | Prints 7 | Counterexample at the largest signed 64-bit input | Cannot prove the upper bound |
+| Require `x > 0 and x < 0` | Precondition fails | Inconclusive, no reachable input | Theorem passes vacuously |
+| Return `x * x` | Prints 36 | Counterexample, e.g. zero | Export rejects multiplication |
+
+A vacuous proof is logically valid. From contradictory hypotheses any
+conclusion follows. Keep the automatic Kani reachability check or supply
+a concrete witness for each Lean domain. One witness only establishes
+that some input exists. Check separately that the domain includes the
+boundary cases your application needs.
+
+## Contract semantics
+
+Use annotations immediately above a synchronous top-level `func`. Put
+application logic in a helper called by `main`. The extension excludes
+`main`, methods, nested declarations, async functions, generics and
+variadic signatures. Parameters must be concrete `int` (signed 64-bit)
+or `bool`. Results may also be `void` for runtime checks and Kani.
+
+* Each `@requires` must hold before body effects. Multiple requirements
+  narrow the domain together. Without one, the full parameter types apply.
+* Each `@ensures` must hold on every normal return. cdt saves parameter
+  entry values, so local shadowing cannot change their meaning. It
+  evaluates the return expression once, binds its value to `result` for
+  the checks, then returns that value. The name is reserved in contracted
+  parameter lists and unavailable in preconditions and void postconditions.
+* The rewrite covers early returns inside branches, loops, matches and
+  try/catch blocks. Void fallthrough also runs the checks. A propagated
+  typed error skips normal postconditions. A function that always returns
+  an error can therefore satisfy a normal-return promise. Check successful
+  completion explicitly in a manual harness when required.
+* A violated contract is fatal. A failing postcondition cannot undo
+  earlier effects. Arithmetic inside predicates is checked too. Prefer
+  `x < 9223372036854775807` over evaluating `x + 1` to decide if adding
+  one would be safe.
+
+Predicates must type-check as Boolean expressions. They admit integer and
+Boolean literals, parameters, eligible `result`, parentheses, unary
+`+`, `-`, `not`, binary `+`, `-`, `*`, comparisons `== != < <= > >=`
+and `and` / `or`. Calls (including `random()`), state reads outside the
+parameters, indexing, division and arbitrary C∆ expressions are rejected.
+Lean further restricts this list below. The purity rule applies to the
+predicate. Runtime checks and Kani can handle a broader function body.
+
+cdt rejects annotations without `--contracts` in normal builds, checks
+and Kani runs. Lean export enables the extension automatically. See
+[contract preparation](../src/verification/contracts.rs) for the rewrite
+before semantic checking and [the driver](../src/driver/mod.rs) for the
+order of the two verification paths.
+
+## Kani in detail
+
+### What cdt generates
+
+The verifier runs on a temporary hosted Cargo project at `-O0`. Use a
+separate invocation for `-R`, `--check`, release builds, executable
+output or Lean export. The minimal libc and bare runtimes are outside
+this profile. cdt makes fatal runtime paths panic so Kani can observe
+failures. A proof does not cover the optimizer or final binary.
+
+Without a manual file, cdt generates one Rust proof entry point
+(a *harness*) per contracted function. For `increment`, cdt follows these steps.
+
+1. Generate a symbolic `i64` using `kani::any()`. Each Boolean parameter
+   would get a symbolic Rust `bool`. These stand for all possible values.
+2. Call the same generated predicate helpers used at runtime. Apply
+   `kani::assume` to each requirement, restricting execution to legal inputs.
+3. Insert `kani::cover!(true, ...)` after the assumptions. Kani must find a
+   reachable state here for cdt to report success.
+4. Call the instrumented function. Its own checks remain in the body.
+   Calls into other functions execute their checks too. The automatic
+   harness discards the returned Rust result, including typed errors.
+5. [cdt's Kani driver](../src/verification/kani.rs) adds the harness module
+   under `cfg(kani)`, invokes Kani, reads its JSON and maps locations where
+   possible. Kani uses CBMC to search the bounded symbolic execution for
+   violations such as failed assertions, panics or arithmetic faults.
+
+A caller's obligation needs a reachable call. For a concrete demonstration,
+append this helper to a separate copy of the example called `caller.cdt`.
+
+```cdelta
+@ensures(result >= 0)
+func forward(x: int) -> int:
+	return increment(x)
 ```
 
-The pinned checker is **Lean 4.19.0**. The exporter handles contracted,
-single-return functions over `int` and `bool`. It supports linear integer
-arithmetic and Boolean predicates. The generated theorems use the
-parameter bounds and explicit preconditions as assumptions and ask Lean
-to prove the postcondition and signed 64-bit bounds for every arithmetic
-intermediate. If the generated proof fails, Lean exits with an error.
-This is evidence about the exported model. The correspondence between
-that model and executable machine code remains outside the proof.
+```sh
+cdt --contracts --verify=kani --harness contract_increment caller.cdt
+cdt --contracts --verify=kani --harness contract_forward caller.cdt
+```
+
+The first harness assumes the restricted domain. The second admits all
+signed inputs, including `-1`, so the call to `increment` can fail its
+precondition. Decide whether to restrict `forward` or handle out-of-range
+values. Adding an assumption solely to make a failure disappear narrows
+the claim.
+
+### Custom Rust harnesses
+
+Use a manual harness for an unannotated program, a relation between calls,
+a stronger property or an explicit check for a successful return.
+Inspect `app.rust/src/main.rs` after `cdt --contracts -O0 -R app.cdt`.
+Generated names such as `fn_0` can change with declaration order or linking.
+For the original example, save this as `proofs.rs`.
+
+```rust
+#[kani::proof]
+fn exact_increment() {
+    let n: i64 = kani::any();
+    kani::assume((0..=100).contains(&n));
+    kani::cover!(true, "reachable input");
+    assert!(matches!(super::fn_0(n), Ok(out) if out == n + 1));
+}
+```
+
+```sh
+cdt --contracts --verify=kani --harness-file proofs.rs --harness exact_increment --unwind 10 app.cdt
+```
+
+The file **replaces** the generated harnesses. Run both commands separately
+to retain both sets of evidence. Manual assumptions and coverage checks
+are your responsibility. Omit `--contracts` for unannotated code. Omit
+`--harness` to run the full selected file. Inspect the returned harness
+names to confirm the filter selected the intended proofs.
+
+### Bounds and results
+
+`--unwind N` takes a positive integer and defaults to 10. It bounds loop
+unwinding, including loops inside called code. It does not limit symbolic
+inputs to ten values. With a harness filter cdt passes `--unwind` to Kani.
+Otherwise it passes `--default-unwind` and harness annotations can override
+the default. An exhausted bound leaves work unresolved. Inspect the loop,
+justify a finite maximum and retry with a sufficient bound. Larger bounds
+can cost substantial time and memory.
+
+| JSON `outcome` | Exit | Interpretation |
+| --- | --- | --- |
+| `verified` | 0 | Tool succeeded, nonempty harness results, each successful with reported checks and no classified limitations |
+| `counterexample` | 1 | At least one failed property outside the unwind/unsupported categories. Other checks may still be unresolved |
+| `inconclusive` | 1 | No such failure, but insufficient evidence, e.g. an exhausted bound, unreachable cover, undetermined check, unsupported operation, missing report or wrong Kani version |
+
+Read stdout as JSON once the verifier produces a report. A CLI, source,
+harness-file or process-launch error can stop earlier with a diagnostic
+on stderr and no JSON. Treat any nonzero exit as a failed verification gate.
+
+* Keep `version`, `edition`, `target`, `profile`, `optimization`,
+  `default_unwind`, `harness_file`, `harness_filter` and `assumptions` with
+  the source revision. `contract_domains` records selected automatic
+  preconditions with file and line information when available.
+* For each entry in `harnesses`, read `name`, `status`, `checks`,
+  `properties` and `limitations`. The count includes internal checks.
+  The property list highlights failures and satisfied objectives. A
+  satisfied cover means a path exists. It says nothing about other paths.
+* Inspect `model_warnings` and `diagnostic` when present. Generated Rust
+  locations map back to C∆ where the source map permits. Manual harness
+  locations point back to the supplied file. Optional `playback` is a
+  truncated excerpt and may describe a successful cover witness too.
+
+Treat the model as sequential. Kani success cannot establish race freedom,
+deadlock freedom, all schedules of thread or async execution, OS behavior,
+real I/O, or the correctness of foreign implementations. Review any
+stubs, dependencies and tool warnings. Keep platform integration tests.
+
+## Lean in detail
+
+### Export boundary
+
+[The exporter](../src/verification/lean.rs) reads the loaded C∆ syntax
+before contract instrumentation and Rust emission. The driver also
+requires successful semantic checking before writing the file. It skips
+unannotated functions, including `main`. At least one contracted function
+must exist. **Every** contracted function must meet all of these rules.
+
+* Concrete `int` or `bool` inputs and result, with at least one `@ensures`.
+* Exactly one statement of the form `return expression`. No local bindings,
+  branches, loops, function calls, recursion, mutation or I/O.
+* Only the predicate operators listed above, excluding multiplication
+  even by a literal. Write `x + x` for doubling. Use explicitly Boolean
+  operands for logical operations.
+
+An unsupported definition stops the entire export with a diagnostic.
+Keep a pure core in a separate verification input if needed. Export uses
+the hosted profile and creates a new file, defaulting to the input path
+with a `.lean` suffix. Existing files are protected. Use `&&` so a stale
+file can never pass as the output of a failed export.
+
+### What Lean checks
+
+For each function cdt emits a definition in namespace `Cdelta` and a
+theorem named like `cdt_increment_0_contract`. Parameters become `arg0`,
+`arg1` and so on. Boolean values use `Bool`. Comparisons become decidable
+propositions converted to Boolean values. Integers use mathematical
+`Int` with the explicit predicate
+
+```lean
+def InI64 (n : Int) : Prop := -9223372036854775808 ≤ n ∧ n ≤ 9223372036854775807
+```
+
+For the example, the theorem has this meaning in mathematical shorthand.
+
+```text
+For every integer x,
+  assuming InI64(x) and 0 ≤ x ≤ 100,
+  prove increment(x) > x
+    and InI64(x + 1)
+    and InI64(increment(x)).
+```
+
+Each integer input bound and each requirement is a hypothesis.
+Each postcondition, every collected negation, addition and subtraction
+bound, and the final integer result bound are goals. This catches
+intermediate overflow even when a later subtraction brings the answer
+back into range. Bounds also come from arithmetic in predicates.
+The exporter collects them structurally, including both sides of Boolean
+operations. This can require more than a short-circuited execution.
+Arithmetic in a requirement is considered under the theorem's hypotheses.
+The theorem gives no safety guarantee for evaluating that requirement
+on an input outside its domain.
+
+The generated proof uses `simp` to unfold definitions and simplify the
+goal, then `omega` for integer arithmetic. Lean's kernel checks the
+resulting proof. No loop bound is involved. Export success only means
+cdt wrote a file. Run Lean and check its exit status. A failed tactic
+can indicate a false claim, a missing range hypothesis, a translation
+problem or a limitation of proof automation. Read the remaining goals.
+A failed proof alone supplies no concrete failing input.
+
+### Trust and reproducibility
+
+Lean proves the generated statement. Review the definition and hypotheses
+against the C∆ source. The translation, Rust backend, machine code and
+runtime are outside that theorem. Kani exercises a different translation
+path and also relies on its toolchain and model. Keep the original source,
+harnesses, versions, flags, JSON and checked Lean file together. Re-run
+both tools after changing the implementation or its assumptions.
+
+The [integration suite](../tests/verification/main.rs) exercises successful
+proofs, invalid contracts, a caller violation, an empty domain, insufficient
+unwinding and rejected exports. With both pinned tools available, run
+
+```sh
+cargo test --frozen --test verification
+cargo test --frozen --release --test verification -- --ignored --test-threads 2
+```
+
+The second command runs the external-tool cases. `CDT_LEAN` can point the
+tests to a specific Lean executable. The [Linux verification job](../.github/scripts/test-verification.sh)
+shows the exact setup and archive checksum used in CI.
