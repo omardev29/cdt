@@ -84,6 +84,12 @@ impl Emitter<'_> {
     }
 
     pub(super) fn entry(&mut self, program: &Program) {
+        if self.verification && !program.globals.is_empty() {
+            self.line(0, "fn cdt_verify_globals() -> Result<(), CdtError> {");
+            self.block(&program.globals, 1);
+            self.line(1, "Ok(())");
+            self.line(0, "}");
+        }
         let ty = self.rust_type(program.result);
         self.line(
             0,

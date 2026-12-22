@@ -1,0 +1,8 @@
+class Point:
+	var x: int = 2
+@requires(p.x >= 0)
+@ensures(result == p.x)
+func coord(p: Point) -> int:
+	return p.x
+func main() -> void:
+	println(coord(Point.new()))

@@ -13,6 +13,7 @@ mod generics;
 mod library;
 mod nested;
 mod ownership;
+pub(crate) use ownership::visit;
 
 use std::collections::HashMap;
 
@@ -25,11 +26,13 @@ use crate::{
 pub fn check(
     mut program: ast::Program,
     foreign: &crate::interop::Catalog,
+    contracts: bool,
 ) -> Result<ir::Program, Diagnostic> {
     let classes = classes::Classes::prepare(&program.classes, &mut program.functions)?;
     generics::check_templates(&program.functions)?;
     let cli_declarations = cli_app::declarations(&mut program.functions);
     let mut checker = Checker {
+        contracts,
         foreign,
         result: program.result,
         classes: &classes,
@@ -82,6 +85,12 @@ pub fn check(
         }
     }
     functions.append(&mut checker.nested_bodies.borrow_mut());
+    if contracts {
+        for function in &mut functions {
+            crate::verification::invariants::instrument(&mut function.body);
+        }
+        crate::verification::invariants::instrument(&mut body);
+    }
     effects::infer(&mut functions);
     ownership::check(&mut functions, &globals, &mut body)?;
     classes.check_contracts(&program.functions, &functions)?;
@@ -111,6 +120,7 @@ struct Binding {
 
 #[derive(Clone)]
 struct Checker<'a> {
+    contracts: bool,
     foreign: &'a crate::interop::Catalog,
     classes: &'a classes::Classes,
     member: Option<(usize, Option<String>)>,

@@ -108,7 +108,24 @@ pub fn emit<'a>(
             emitter.line(0, line);
         }
     }
+    let mut snapshot_classes = HashSet::new();
+    if !program.classes.is_empty() {
+        for stmt in program.functions.iter().flat_map(|function| &function.body) {
+            if let StatementKind::Bind { value, .. } = &stmt.kind
+                && let Type::Class(id) = value.ty
+                && matches!(
+                    value.kind,
+                    crate::ir::ExpressionKind::Native(crate::ir::Native::ContractSnapshot, ..)
+                )
+            {
+                snapshot_classes.insert(id);
+            }
+        }
+    }
     for class in &program.classes {
+        if snapshot_classes.contains(&class.id) {
+            emitter.line(0, "#[derive(Clone)]");
+        }
         emitter.line(
             0,
             format_args!("#[allow(dead_code)] struct CdtClass{} {{", class.id),
@@ -451,6 +468,14 @@ impl Emitter<'_> {
                         _
                     )
                 );
+                if self.verification
+                    && direct_output
+                    && let crate::ir::ExpressionKind::Native(_, args, _) = &value.kind
+                {
+                    let argument = self.expression(&args[0]);
+                    self.line(depth, format_args!("let _ = &({argument});"));
+                    return;
+                }
                 self.deferred_output =
                     self.runtime.minimal() && direct_output && !self.loops.is_empty();
                 let value = self.expression(value);

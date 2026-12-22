@@ -291,6 +291,12 @@ impl Emitter<'_> {
                 )
             }
             ExpressionKind::RangeMember(value, member) => {
+                if matches!(value.ty, Type::String | Type::Str) {
+                    return format!(
+                        "({}).as_bytes().iter().filter(|byte| **byte & 0xc0 != 0x80).count() as i64",
+                        self.expression(value)
+                    );
+                }
                 let value = self.expression(value);
                 let member = match member {
                     RangeMember::Start => "start",

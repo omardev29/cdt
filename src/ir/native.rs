@@ -100,6 +100,7 @@ builtins! {
     ThreadSpawn => "thread": "spawn", ThreadJoin => "thread": "join",
     TaskRun => "task": "run", TaskYield => "task": "yield_now",
     ContractRequires => "": "#contract_requires", ContractEnsures => "": "#contract_ensures",
+    ContractInvariant => "": "#contract_invariant", ContractSnapshot => "": "#contract_snapshot",
     NonEmpty => "": "#non_empty",
     Print => "console": "print", Println => "console": "println", Input => "console": "input",
     ParseInt => "text": "parse_int", ParseFloat => "text": "parse_float",

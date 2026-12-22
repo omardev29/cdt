@@ -11,6 +11,14 @@ use crate::{
 
 use flow::Origin;
 
+pub(crate) fn visit(
+    body: &[Statement],
+    modes: &HashMap<String, Vec<UseMode>>,
+    mut visitor: impl FnMut(&crate::ir::Expression),
+) {
+    walk::block(body, modes, &mut |expr, _| visitor(expr))
+}
+
 pub(super) fn check(
     functions: &mut [Function],
     globals: &[Statement],

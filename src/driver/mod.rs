@@ -44,10 +44,19 @@ pub fn compile(options: &Options) -> Result<(), String> {
                 loaded.sources.maps(),
             )
         });
-    let harness =
-        crate::verification::contracts::prepare(&mut loaded.program.functions, options.contracts)
-            .map_err(|error| loaded.sources.render(&[error]))?;
-    let mut program = semantics::check(loaded.program, &loaded.foreign)
+    let names = if options.verification.is_some() {
+        loaded
+            .program
+            .functions
+            .iter()
+            .map(|f| f.name.clone())
+            .collect::<Vec<_>>()
+    } else {
+        vec![]
+    };
+    let contracts = crate::verification::contracts::prepare(&mut loaded.program, options.contracts)
+        .map_err(|error| loaded.sources.render(&[error]))?;
+    let mut program = semantics::check(loaded.program, &loaded.foreign, options.contracts)
         .map_err(|error| loaded.sources.render(&[error]))?;
     if let Some(lean) = lean {
         use std::{fs::OpenOptions, io::Write};
@@ -125,12 +134,18 @@ pub fn compile(options: &Options) -> Result<(), String> {
     )
     .map_err(|e| format!("cannot write temporary Rust project: {e}"))?;
     if let Some(request) = &options.verification {
-        crate::verification::kani::harness(workspace.path(), request, &harness)?;
+        let harness = if request.file.is_none() {
+            crate::verification::automatic::generate(&program, &contracts, request, &names)?
+        } else {
+            Default::default()
+        };
+        crate::verification::kani::harness(workspace.path(), request, &harness.source)?;
         return crate::verification::kani::run(
             workspace.path(),
             options,
             &rust.source_map,
             &domains,
+            harness.text_inputs,
         );
     }
     project::run_cargo(workspace.path(), options, &rust.source_map)?;

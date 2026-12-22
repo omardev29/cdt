@@ -1,13 +1,10 @@
-use std::{
-    collections::{HashMap, HashSet},
-    fmt::Write,
-};
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     diagnostics::{Diagnostic, Position},
     ir::{Operator, Type},
     syntax::ast::{
-        Argument, Expression, ExpressionKind as E, Function, Statement, StatementKind as S,
+        Argument, Expression, ExpressionKind as E, Function, Program, Statement, StatementKind as S,
     },
 };
 
@@ -52,10 +49,33 @@ fn harness_name(name: &str, id: usize) -> String {
     format!("contract_{name}_{id}")
 }
 
-pub fn prepare(functions: &mut Vec<Function>, enabled: bool) -> Result<String, Diagnostic> {
+pub struct Contract {
+    pub name: String,
+    pub assumptions: Vec<usize>,
+}
+
+pub fn prepare(
+    program: &mut Program,
+    enabled: bool,
+) -> Result<HashMap<usize, Contract>, Diagnostic> {
+    let functions = &mut program.functions;
+    let supported = |ty| match ty {
+        Type::Array(a) | Type::Fixed(a, _) => scalar(a.ty()),
+        Type::Str | Type::String => true,
+        Type::Class(id) => program.classes.iter().any(|c| {
+            c.id == id
+                && c.base.is_none()
+                && !c.abstract_class
+                && !c.fields.is_empty()
+                && c.fields
+                    .iter()
+                    .all(|f| scalar(f.ty) && f.getter.is_none() && f.setter.is_none())
+        }),
+        _ => scalar(ty),
+    };
     let count = functions.len();
     let mut helpers = Vec::new();
-    let mut harnesses = String::new();
+    let mut harnesses = HashMap::new();
     for (id, function) in functions.iter_mut().enumerate() {
         if function.contracts.is_empty() {
             continue;
@@ -70,12 +90,12 @@ pub fn prepare(functions: &mut Vec<Function>, enabled: bool) -> Result<String, D
             || function
                 .parameters
                 .iter()
-                .any(|parameter| parameter.variadic || !scalar(parameter.ty))
-            || !(function.result == Type::Void || scalar(function.result))
+                .any(|parameter| parameter.variadic || !supported(parameter.ty))
+            || !(function.result == Type::Void || supported(function.result))
         {
             return Err(Diagnostic::new(
                 function.position,
-                "contracts currently support concrete int and bool parameters and int, bool or void results",
+                "contracts require int, bool, text, int/bool arrays or plain classes with stored int/bool fields",
             ));
         }
         if function
@@ -99,6 +119,7 @@ pub fn prepare(functions: &mut Vec<Function>, enabled: bool) -> Result<String, D
             .enumerate()
             .map(|(index, parameter)| (parameter.name.clone(), format!("#contract_arg_{index}")))
             .collect();
+        let mut referenced = HashSet::new();
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
         for contract in &function.contracts {
@@ -109,7 +130,7 @@ pub fn prepare(functions: &mut Vec<Function>, enabled: bool) -> Result<String, D
             )?;
             if contract.ensures {
                 let mut predicate = contract.predicate.clone();
-                rename_names(&mut predicate, &snapshot);
+                rename_names(&mut predicate, &snapshot, &mut referenced);
                 ensures.push(predicate);
             } else {
                 requires.push(contract.predicate.clone());
@@ -152,7 +173,11 @@ pub fn prepare(functions: &mut Vec<Function>, enabled: bool) -> Result<String, D
             assumptions.push(helper_id);
         }
         if !ensures.is_empty() {
-            for parameter in &function.parameters {
+            for parameter in function
+                .parameters
+                .iter()
+                .filter(|p| referenced.contains(&p.name))
+            {
                 prefix.push(statement(
                     function.position,
                     S::Bind {
@@ -161,7 +186,24 @@ pub fn prepare(functions: &mut Vec<Function>, enabled: bool) -> Result<String, D
                         declared: Some(parameter.ty),
                         mutable: false,
                         static_value: false,
-                        value: name_at(&parameter.name, function.position),
+                        value: {
+                            let arg = name_at(&parameter.name, function.position);
+                            if parameter.ty.owned() {
+                                Expression {
+                                    position: function.position,
+                                    kind: E::Call(
+                                        "#contract_snapshot".into(),
+                                        vec![Argument {
+                                            name: None,
+                                            value: arg,
+                                        }],
+                                        vec![],
+                                    ),
+                                }
+                            } else {
+                                arg
+                            }
+                        },
                     },
                 ));
             }
@@ -179,23 +221,7 @@ pub fn prepare(functions: &mut Vec<Function>, enabled: bool) -> Result<String, D
         function.body = prefix;
 
         let name = harness_name(&function.name, id);
-        writeln!(harnesses, "#[kani::proof]\nfn {name}() {{").unwrap();
-        let mut names = Vec::new();
-        for (index, parameter) in function.parameters.iter().enumerate() {
-            let name = format!("arg_{index}");
-            let ty = if parameter.ty == Type::Bool {
-                "bool"
-            } else {
-                "i64"
-            };
-            writeln!(harnesses, "    let {name}: {ty} = kani::any();").unwrap();
-            names.push(name);
-        }
-        let arguments = names.join(", ");
-        for helper in assumptions {
-            writeln!(harnesses, "    kani::assume(match super::fn_{helper}({arguments}) {{ Ok(value) => value, Err(_) => panic!(\"unexpected error in @requires\") }});").unwrap();
-        }
-        writeln!(harnesses, "    kani::cover!(true, \"C∆ contract assumptions are satisfiable\");\n    let _ = super::fn_{id}({arguments});\n}}").unwrap();
+        harnesses.insert(id, Contract { name, assumptions });
     }
     functions.extend(helpers);
     Ok(harnesses)
@@ -214,7 +240,14 @@ pub fn pure(
         E::Name(name) if names.contains(name.as_str()) || (allow_result && name == "result") => {
             Ok(())
         }
-        E::Integer(_) | E::Boolean(_) => Ok(()),
+        E::Integer(_) | E::Boolean(_) | E::Text(_) => Ok(()),
+        E::TextView(owner)
+        | E::Member(owner, _, None)
+        | E::RangeMember(owner, crate::ir::RangeMember::Length) => pure(owner, names, allow_result),
+        E::RangeIndex(owner, index) => {
+            pure(owner, names, allow_result)?;
+            pure(index, names, allow_result)
+        }
         E::Unary(Operator::Not | Operator::Subtract | Operator::Add, value) => {
             pure(value, names, allow_result)
         }
@@ -238,23 +271,31 @@ pub fn pure(
         }
         _ => Err(Diagnostic::new(
             value.position,
-            "a contract predicate uses only int/bool literals, parameters, pure operations, and a valid 'result'",
+            "a contract predicate uses only literals, length, indexing, fields, parameters, pure operations, and a valid 'result'",
         )),
     }
 }
 
-fn rename_names(value: &mut Expression, names: &HashMap<String, String>) {
+fn rename_names(
+    value: &mut Expression,
+    names: &HashMap<String, String>,
+    referenced: &mut HashSet<String>,
+) {
     match &mut value.kind {
         E::Name(name) => {
             if let Some(replacement) = names.get(name) {
+                referenced.insert(name.clone());
                 *name = replacement.clone();
             }
         }
-        E::Binary(left, _, right) => {
-            rename_names(left, names);
-            rename_names(right, names);
+        E::RangeIndex(left, right) | E::Binary(left, _, right) => {
+            rename_names(left, names, referenced);
+            rename_names(right, names, referenced);
         }
-        E::Unary(_, value) => rename_names(value, names),
+        E::TextView(value)
+        | E::Unary(_, value)
+        | E::Member(value, _, None)
+        | E::RangeMember(value, _) => rename_names(value, names, referenced),
         _ => {}
     }
 }
@@ -312,7 +353,7 @@ fn returns(body: &mut Vec<Statement>, ensures: &[Expression], result: Type) {
                 }
                 let names = HashMap::from([("result".into(), name)]);
                 rewritten.extend(ensures.iter().cloned().map(|mut predicate| {
-                    rename_names(&mut predicate, &names);
+                    rename_names(&mut predicate, &names, &mut HashSet::new());
                     check(true, predicate)
                 }));
             }
@@ -339,4 +380,28 @@ fn returns(body: &mut Vec<Statement>, ensures: &[Expression], result: Type) {
         rewritten.push(item);
     }
     *body = rewritten;
+}
+
+// Name resolution can turn field syntax or class equality into method calls.
+// Check purity again on resolved predicates, before adding proof assumptions.
+pub fn check_resolved(value: &crate::ir::Expression) -> Result<(), Diagnostic> {
+    use crate::ir::{Expression, ExpressionKind as E, Native};
+    fn pure(value: &Expression) -> bool {
+        match &value.kind {
+            E::Load(_) | E::Literal(_) => true,
+            E::Native(Native::NonEmpty, values, _) => values.iter().all(pure),
+            E::TextView(x) | E::Unary(_, x) | E::Field(x, _) | E::RangeMember(x, _) => pure(x),
+            E::Binary(x, _, y) | E::RangeIndex(x, y) => pure(x) && pure(y),
+            _ => false,
+        }
+    }
+
+    if pure(value) {
+        Ok(())
+    } else {
+        Err(Diagnostic::new(
+            value.position,
+            "expected a pure contract predicate over local values, without implicit methods or accessors",
+        ))
+    }
 }

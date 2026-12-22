@@ -237,7 +237,8 @@ With cdt installed, choose any check. Kani needs rustup and Kani 0.68.0. Lean ne
 cdt --contracts app.cdt -o app && ./app                  # Runtime check for 6
 cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup  # Once
 cdt --contracts --verify=kani app.cdt                    # Expect "outcome":"verified"
+cdt --contracts --verify-ir increment app.cdt           # Compare scalar IR with generated Rust
 cdt --export-lean app.cdt -o Model.lean && lean Model.lean  # Fresh file, expect exit 0
 ```
 
-Kani checks generated Rust for all 101 allowed inputs here. Lean proves the scalar model. [Scope, limits and troubleshooting](docs/verification.md).
+Kani checks all 101 allowed inputs and the call from `main`. Use `@invariant(condition)` above a loop for bounded checks. Lean proves the scalar model. [Scope, limits and troubleshooting](docs/verification.md).

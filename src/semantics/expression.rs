@@ -269,7 +269,9 @@ impl Checker<'_> {
                 if !(matches!(member, RangeMember::Length)
                     && matches!(
                         value.ty,
-                        Type::Slice(_)
+                        Type::Str
+                            | Type::String
+                            | Type::Slice(_)
                             | Type::WritableSlice(_)
                             | Type::Fixed(..)
                             | Type::Array(_)

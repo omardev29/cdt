@@ -556,6 +556,8 @@ An optional first argument selects the stream. `println(stderr, value)` writes t
 
 `n in r` and `n not in r` test integer membership. `r.count(n)` returns `1` or `0`. `r.index(n)` returns the zero-based position or fails fatally when the value is absent. Two ranges are equal when they yield the same sequence, including all empty ranges and equivalent singletons. Membership, length, indexing, slicing, and equality use constant-space arithmetic.
 
+On `str` and `String`, `len(value)` counts Unicode scalar values in linear time.
+
 `Array[T]` stores contiguous elements. `len()` and checked element access take constant time. `push(value)` consumes an owned element in amortized constant time. `pop()` returns `Option[T]`. `reserve(n)` requests room for at least `n` more elements. Borrowed accesses constrain operations that can move elements. A fixed array stores its data inline and a slice borrows a contiguous region. A heterogeneous array can store an explicit enum or use `Array[Variant]`, which has dynamic packaging and checking costs.
 
 `split_at(cut)` returns a result with two disjoint views on success. A cut in `[0, len]` splits a region into `[0, cut)` and `[cut, len)`. Both views inherit the original loan. Writable views require an exclusive origin and the compiler records their disjointness.
@@ -687,6 +689,7 @@ This section specifies the planned cdt interface. The compilation host tested in
 | `-verbose-rust` | With `-R`, include source locations with the corresponding original source lines, lowering decisions, inferred shared storage, and meaningful simplifications. |
 | `--deny-unsafe` | Reject detected unsafe code and incomplete inspection under the policy below. |
 | `--verify=kani` | Invoke the optional Kani extension and report evidence and limits. |
+| `--verify-ir NAME` | Use Kani to compare a supported scalar IR function with its hosted Rust translation. |
 | `--contracts` | Enable the optional runtime and verification contract extension. |
 | `--export-lean` | Emit a Lean model for supported contracted functions. |
 
@@ -856,9 +859,15 @@ func maximum(x: int, y: int) -> int:
 	return y
 ```
 
-The extension can generate a proof harness from these contracts or accept Rust harnesses. A body proof may assume the declared precondition and must record the assumption. A call-site proof checks it as an obligation. Loop invariants and environmental interactions are subject to verifier support.
+Function contracts admit concrete `int`, `bool`, `str`, `String`, fixed and dynamic arrays of integers or Booleans, and plain classes with stored integer or Boolean fields. Postconditions refer to parameter entry values. Only normal returns supply `result`. Field reads obey visibility rules. Predicates may use length and checked indexing. Implicit method calls and accessors are rejected.
 
-Lean integration is experimental. A pinned extractor such as Aeneas can be evaluated on pure Rust functions, aggregates, enums, and simple loans. The actual support for loops, panics, dispatch, and dependencies is recorded against tested extractor versions. A separate IR export may be possible for a subset. Its evidence is labeled as an IR proof and needs obligations connecting that IR to executable code. Export itself certifies no property.
+Place one or more `@invariant(predicate)` lines immediately before `while` or `for`. A predicate refers to the enclosing scope. Check it before loop setup, on each body entry, on normal completion of an iteration or `continue`, and after normal exit or `break`. Early function returns and propagated errors bypass the exit check. The verifier retains these assertions under bounded unwinding.
+
+Automatic Kani harnesses assume only the checked function's own preconditions and check calls within it. cdt also follows resolved calls backwards to unannotated callers and the application entry. A manual harness file replaces this selection. The [verification guide](verification.md) specifies input bounds and model limitations.
+
+The experimental `--verify-ir NAME` mode compares scalar returns of an independent interpretation of typed IR with the emitted hosted Rust function at `-O0`. It checks arithmetic ranges and comparison reachability under the selected domain. This evidence excludes optimizer transformations and native code.
+
+The experimental Lean exporter translates loaded C∆ syntax directly into scalar definitions and theorems. Aeneas remains a possible future Rust extraction route. Only a separate Lean check establishes the generated theorem.
 
 - [Kani documentation](https://model-checking.github.io/kani/)
 - [Aeneas](https://github.com/AeneasVerif/aeneas)

@@ -17,9 +17,10 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     --contracts          Enable runtime and verification contracts\n\
     --export-lean        Emit a Lean model for supported contracted functions\n\
     --verify=kani        Verify generated Rust and emit a JSON outcome\n\
+    --verify-ir NAME     Compare scalar IR and emitted Rust with Kani\n\
     --harness-file PATH  Load Rust #[kani::proof] harnesses\n\
     --harness NAME       Select a Kani proof harness\n\
-    --unwind N           Set the Kani unwinding bound (default 10)\n\
+    --unwind N           Set the Kani unwinding bound (10, or 5 with symbolic text)\n\
     --help               Show usage\n\
     --version            Show the cdt version";
 
@@ -60,7 +61,7 @@ impl Runtime {
 pub struct Options {
     pub contracts: bool,
     pub lean: bool,
-    pub verification: Option<crate::verification::kani::Request>,
+    pub verification: Option<Box<crate::verification::kani::Request>>,
     pub deny_unsafe: bool,
     pub runtime: Runtime,
     pub locked: bool,
@@ -115,6 +116,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     let mut runtime = None;
     let mut deny_unsafe = false;
     let (mut contracts, mut lean) = (false, false);
+    let mut ir = None;
     let (mut verify, mut harness_file, mut harness, mut unwind) = (false, None, None, None);
     let mut edition = None;
     while let Some(argument) = args.next() {
@@ -143,6 +145,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
                 contracts = true;
             }
             (true, Some("--verify=kani")) => verify = true,
+            (true, Some("--verify-ir")) if ir.is_none() => {
+                verify = true;
+                ir = Some(
+                    args.next()
+                        .and_then(|s| s.into_string().ok())
+                        .filter(|s| !s.starts_with("-"))
+                        .ok_or("--verify-ir requires a function name")?,
+                );
+            }
             (true, Some("--harness-file")) if harness_file.is_none() => {
                 harness_file = Some(PathBuf::from(
                     args.next()
@@ -276,10 +287,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     {
         return Err("--verify=kani uses the hosted -O0 profile with no executable output".into());
     }
-    let verification = verify.then(|| crate::verification::kani::Request {
-        file: harness_file,
-        harness,
-        unwind: unwind.unwrap_or(10),
+    if ir.is_some() && (harness.is_some() || harness_file.is_some()) {
+        return Err("--verify-ir generates its own harness".into());
+    }
+    let verification = verify.then(|| {
+        Box::new(crate::verification::kani::Request {
+            ir,
+            file: harness_file,
+            harness,
+            unwind,
+        })
     });
     Ok(Action::Compile(Options {
         contracts,

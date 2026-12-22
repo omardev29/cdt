@@ -432,7 +432,7 @@ fn validate_install(
             resolver.module(index, input, false)?;
             let program = link::combine(std::mem::take(&mut resolver.modules))
                 .map_err(|error| resolver.sources.render(&[error]))?;
-            crate::semantics::check(program, &resolver.foreign)
+            crate::semantics::check(program, &resolver.foreign, false)
                 .map_err(|error| resolver.sources.render(&[error]))?;
         }
         lock::record(lockfile, &resolver.packages, &options)?;

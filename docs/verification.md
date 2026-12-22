@@ -8,11 +8,12 @@ a different question.
 | --- | --- | --- |
 | Run a build with `--contracts` | Every executed contract check passed on this run | Other inputs, branches and callers |
 | `--contracts --verify=kani` | The selected harnesses passed Kani's checks on generated hosted Rust under their assumptions and bounds | Unselected callers, other builds, real thread schedules and behavior outside the model |
+| `--verify-ir NAME` | A scalar IR reference calculation agrees with emitted Rust on the selected domain | Other functions, optimizer passes, native code and correctness of the reference model |
 | `--export-lean` followed by `lean` | Lean checked a theorem about each exported scalar definition for every input satisfying its hypotheses | Whether those inputs exist and whether compilation preserves the model |
 
 There is no meaningful single percentage of the language verified. The unit
-of coverage is a harness or a theorem. For example, a contract on a helper
-called by `main` can pass both tools even if `main` calls it incorrectly.
+of coverage is a harness or a theorem. A filtered body proof can pass even if a caller violates the contract.
+Run the default automatic Kani selection to include caller obligations.
 
 ## Setup
 
@@ -75,10 +76,10 @@ each time. The table assumes `main` still calls `increment(6)` unless stated.
 
 | Change | Runtime | Automatic Kani | Lean |
 | --- | --- | --- | --- |
-| Call `increment(101)` in `main` | Precondition fails | Still verifies the helper | Same theorem |
+| Call `increment(101)` in `main` | Precondition fails | Counterexample in `caller_main`, helper passes | Same theorem |
 | Replace `>` in the postcondition with `<` | Postcondition fails | Counterexample | Proof fails |
 | Remove the entire `@requires` line | Prints 7 | Counterexample at the largest signed 64-bit input | Cannot prove the upper bound |
-| Require `x > 0 and x < 0` | Precondition fails | Inconclusive, no reachable input | Theorem passes vacuously |
+| Require `x > 0 and x < 0` | Precondition fails | Body inconclusive, `caller_main` fails | Theorem passes vacuously |
 | Return `x * x` | Prints 36 | Counterexample, e.g. zero | Export rejects multiplication |
 
 A vacuous proof is logically valid. From contradictory hypotheses any
@@ -92,8 +93,8 @@ boundary cases your application needs.
 Use annotations immediately above a synchronous top-level `func`. Put
 application logic in a helper called by `main`. The extension excludes
 `main`, methods, nested declarations, async functions, generics and
-variadic signatures. Parameters must be concrete `int` (signed 64-bit)
-or `bool`. Results may also be `void` for runtime checks and Kani.
+variadic signatures. Scalar inputs include `int` (signed 64-bit) and `bool`. The table below lists
+additional types. Results may also be `void` for runtime checks and Kani.
 
 * Each `@requires` must hold before body effects. Multiple requirements
   narrow the domain together. Without one, the full parameter types apply.
@@ -112,11 +113,12 @@ or `bool`. Results may also be `void` for runtime checks and Kani.
   `x < 9223372036854775807` over evaluating `x + 1` to decide if adding
   one would be safe.
 
-Predicates must type-check as Boolean expressions. They admit integer and
+Predicates must type-check as Boolean expressions. They admit integer, text and
 Boolean literals, parameters, eligible `result`, parentheses, unary
 `+`, `-`, `not`, binary `+`, `-`, `*`, comparisons `== != < <= > >=`
-and `and` / `or`. Calls (including `random()`), state reads outside the
-parameters, indexing, division and arbitrary C∆ expressions are rejected.
+and `and` / `or`. They also allow length, indexing, views and stored fields.
+Calls such as `random()`, state reads outside the parameters, division and
+arbitrary C∆ expressions are rejected.
 Lean further restricts this list below. The purity rule applies to the
 predicate. Runtime checks and Kani can handle a broader function body.
 
@@ -126,6 +128,91 @@ and Kani runs. Lean export enables the extension automatically. See
 before semantic checking and [the driver](../src/driver/mod.rs) for the
 order of the two verification paths.
 
+## Arrays, text and plain classes
+
+```cdelta
+class Point:
+	var x: int = 0
+
+@requires(len(xs) > 0)
+@ensures(result == xs[0])
+func first(xs: Array[int]) -> int:
+	return xs[0]
+
+@ensures(result == p.x)
+func coordinate(p: Point) -> int:
+	return p.x
+
+@requires(len(s) > 0)
+@ensures(result == len(s))
+func count(s: str) -> int:
+	return len(s)
+
+func main() -> void:
+	println(first([2, 3]))
+	println(coordinate(Point.new()))
+	println(count("Δ"))
+```
+
+| Type | Runtime | Automatic symbolic inputs per parameter |
+| --- | --- | --- |
+| `int`, `bool` | Ordinary checked values | All signed 64-bit values or both Booleans |
+| `Array[int]`, `Array[bool]` | Actual size | Length 0 through 4, every element symbolic |
+| `[int; N]`, `[bool; N]` | Declared size | Exactly N symbolic elements |
+| `str`, `String` | Actual UTF-8 string | Valid UTF-8 sequences of 0 through 4 **bytes** |
+| Plain class | Stored fields | Independent symbolic values for all stored fields |
+
+`len("Δ")` is 1. Text length counts Unicode scalar values. The proof bound
+is measured in bytes, so a four-byte character can use the whole domain.
+The harness chooses four symbolic bytes, validates UTF-8 and selects a
+prefix ending at a character boundary. Every shorter valid string can be
+extended with NUL bytes. Runtime values and concrete calls from `main`
+are independent of these input-generation limits. See
+`automatic_input_bounds` in the report. Increasing `--unwind` changes the
+loop limit only. Use a manual harness for larger inputs.
+
+A plain class must be concrete, without a base, and contain at least one
+field. Every field must store an `int` or `bool` without accessors. Use
+`p.x == q.x` to avoid invoking custom equality. Field visibility still
+applies. The symbolic generator bypasses constructors, so explicitly
+require any relationship among fields that the implementation relies on.
+
+Guard indexing with an earlier requirement or short-circuiting `and`.
+An invalid index in the predicate itself is a checked failure. In
+`@ensures`, owned parameters referenced by the predicate are cloned on
+entry, including arrays and owned strings. Budget for a linear copy of
+such buffers. A postcondition mentioning only `result` avoids this cost.
+The [mutation example](../tests/verification/obligations/snapshots.cdt)
+shows how the saved value survives changes to the caller's object.
+
+## Loop invariants
+
+```cdelta
+func main() -> void:
+	auto done = 0
+	@invariant(done >= 0)
+	@invariant(done <= 4)
+	while done < 4:
+		done += 1
+	@invariant(done <= 6)
+	for i: int in 0..2:
+		done += 1
+```
+
+Place the annotations directly above the loop and use `--contracts`.
+The predicate must be a pure Boolean expression over surrounding values.
+The new iteration variable is outside that scope. cdt copies resolved IR
+expressions so an inner binding with the same spelling cannot redirect
+a check. It checks the initial state even for zero iterations, every body
+entry, every normal back edge and `continue`, and the state after normal
+loop exit or `break`. Each nested loop owns its own checks. A function
+return or propagated error leaves the loop without an exit check.
+
+Change `done <= 4` to `done < 4` to observe a failure after iteration four.
+Kani checks actual assertions in the bounded execution. It never assumes
+the invariant to justify the next iteration. This provides neither an
+inductive proof for arbitrary trip counts nor a termination proof.
+
 ## Kani in detail
 
 ### What cdt generates
@@ -133,7 +220,9 @@ order of the two verification paths.
 The verifier runs on a temporary hosted Cargo project at `-O0`. Use a
 separate invocation for `-R`, `--check`, release builds, executable
 output or Lean export. The minimal libc and bare runtimes are outside
-this profile. cdt makes fatal runtime paths panic so Kani can observe
+this profile. In a discarded `print` or `println` statement the verifier evaluates
+the argument, preserving calls and checks, and omits formatting and OS
+output. cdt makes fatal runtime paths panic so Kani can observe
 failures. A proof does not cover the optimizer or final binary.
 
 Without a manual file, cdt generates one Rust proof entry point
@@ -152,6 +241,23 @@ Without a manual file, cdt generates one Rust proof entry point
    under `cfg(kani)`, invokes Kani, reads its JSON and maps locations where
    possible. Kani uses CBMC to search the bounded symbolic execution for
    violations such as failed assertions, panics or arithmetic faults.
+
+[Automatic selection](../src/verification/automatic.rs) builds a reverse
+call graph from resolved IR symbols, so overloads remain distinct. It
+starts at functions with requirements or loop invariants and includes
+transitive callers until the set stops growing. Each contracted function
+also has its own body harness. The `caller_*` harnesses include unannotated
+callers and `caller_main` where applicable. Independent function roots start
+after global initialization with symbolic arguments. An unannotated
+wrapper can fail for inputs that the current application never passes.
+Declare the wrapper's own real requirements or handle those inputs.
+
+A caller harness executes the callee checks with the actual arguments.
+A successful caller proof covers calls reachable in that execution.
+It does not establish that each call site was reached. Inspect the selected
+harnesses when using a filter. Automatic generation rejects unsupported
+roots such as variadic or asynchronous callers. Supply a manual file to
+define your own scope in those cases.
 
 A caller's obligation needs a reachable call. For a concrete demonstration,
 append this helper to a separate copy of the example called `caller.cdt`.
@@ -203,7 +309,9 @@ names to confirm the filter selected the intended proofs.
 
 ### Bounds and results
 
-`--unwind N` takes a positive integer and defaults to 10. It bounds loop
+`--unwind N` takes a positive integer and defaults to 10. Automatic suites
+that generate symbolic text use 5 by default to limit the cost of UTF-8
+validation. An explicit bound overrides either default. It bounds loop
 unwinding, including loops inside called code. It does not limit symbolic
 inputs to ten values. With a harness filter cdt passes `--unwind` to Kani.
 Otherwise it passes `--default-unwind` and harness annotations can override
@@ -239,10 +347,48 @@ deadlock freedom, all schedules of thread or async execution, OS behavior,
 real I/O, or the correctness of foreign implementations. Review any
 stubs, dependencies and tool warnings. Keep platform integration tests.
 
+## Comparing IR and Rust with Kani
+
+```sh
+cdt --contracts --verify-ir increment app.cdt
+```
+
+This separate mode selects exactly one unambiguous concrete function.
+It invokes Kani itself and accepts `--unwind`. Omit `--contracts` on
+unannotated source. Run `--verify=kani` separately for caller checks.
+Manual files and harness filters conflict with this mode.
+
+1. cdt selects the checked, unoptimized function and generates symbolic
+   scalar inputs. The same precondition helpers restrict both calculations.
+2. [A second translator](../src/verification/equivalence.rs) reads the
+   typed IR without using the production expression emitter. It computes
+   each arithmetic intermediate in signed 128-bit space and checks that
+   narrowing to signed 64 bits succeeds. Two signed 64-bit operands fit
+   this wider calculation even for multiplication.
+3. The harness executes the actual generated Rust on the same inputs.
+   A panic, unexpected error or reference overflow fails verification.
+   A cover objective requires a reachable comparison. An assertion requires
+   equal results. The report names the function in `ir_equivalence`.
+4. A regression test deliberately replaces the generated return of an
+   identity function with zero and requires a real Kani counterexample.
+
+The initial subset has `int` and `bool` inputs and results, scalar bindings,
+literals, unary signs and `not`, addition, subtraction, multiplication,
+comparisons, `and`, `or`, conditional expressions and final `if` statements
+with explicit returns in every arm including `else`. Unsupported operations
+such as division, loops, assignments, nested calls or aggregate parameters
+produce a diagnostic before verification.
+
+This is per-function translation validation under the generated assumptions.
+A shared frontend error, incorrect precondition translation or incorrect
+reference rule can escape detection. Both paths use Rust and Kani. This
+check excludes the optimizer, machine code, effects and Lean correspondence.
+
 ## Lean in detail
 
 ### Export boundary
 
+cdt writes Lean directly in Rust, without Aeneas or a Rust extraction step.
 [The exporter](../src/verification/lean.rs) reads the loaded C∆ syntax
 before contract instrumentation and Rust emission. The driver also
 requires successful semantic checking before writing the file. It skips
@@ -319,8 +465,9 @@ unwinding and rejected exports. With both pinned tools available, run
 ```sh
 cargo test --frozen --test verification
 cargo test --frozen --release --test verification -- --ignored --test-threads 2
+cargo test --frozen --release --bin cdt -- --ignored detects_corrupted_rust_return_value
 ```
 
-The second command runs the external-tool cases. `CDT_LEAN` can point the
+The last two commands run the external-tool cases. `CDT_LEAN` can point the
 tests to a specific Lean executable. The [Linux verification job](../.github/scripts/test-verification.sh)
 shows the exact setup and archive checksum used in CI.

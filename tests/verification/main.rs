@@ -214,7 +214,13 @@ fn kani_reports_inconsistent_contract_assumptions_as_inconclusive() {
     let case = Case::new(&CONTRACT.replace("x >= 0 and x <= 100", "x < 0 and x > 0"));
     let report = report(
         &case,
-        &["--contracts", "--verify=kani", "program.cdt"],
+        &[
+            "--contracts",
+            "--verify=kani",
+            "--harness",
+            "contract_increment",
+            "program.cdt",
+        ],
         "inconclusive",
     );
     assert!(report.to_string().contains("assumptions are satisfiable"));
@@ -243,3 +249,5 @@ fn lean_checks_a_real_theorem_and_rejects_an_invalid_contract() {
         );
     }
 }
+
+mod obligations;

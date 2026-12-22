@@ -115,6 +115,16 @@ impl<'a> Checker<'a> {
         }
         self.asynchronous = function.asynchronous;
         let (body, returns) = self.statements(&function.body, true)?;
+        if function.name.starts_with("#requires_")
+            && let [
+                ir::Statement {
+                    kind: ir::StatementKind::Return(Some(predicate)),
+                    ..
+                },
+            ] = body.as_slice()
+        {
+            crate::verification::contracts::check_resolved(predicate)?;
+        }
         self.asynchronous = false;
         self.end_scope();
         self.ended_bindings.clear();

@@ -61,15 +61,18 @@ impl Emitter<'_> {
             TaskRun | TaskYield => "task",
             Seeded | Random | TryRandom | SeedRandom | SeedTryRandom => "random",
             CheckedAdd | CheckedDiv | CheckedMul => "math",
-            ContractRequires | ContractEnsures | NonEmpty | Abs | Sqrt | Round | Trunc | Min
-            | Max | Clamp => "",
+            ContractSnapshot | ContractInvariant | ContractRequires | ContractEnsures
+            | NonEmpty | Abs | Sqrt | Round | Trunc | Min | Max | Clamp => "",
         };
         if !module.is_empty() {
             self.std_modules.insert(module);
         }
         match op {
-            ContractRequires | ContractEnsures => {
-                let label = if op == ContractRequires {
+            ContractSnapshot => format!("({}).clone()", raw[0]),
+            ContractInvariant | ContractRequires | ContractEnsures => {
+                let label = if op == ContractInvariant {
+                    "@invariant failed"
+                } else if op == ContractRequires {
                     "@requires failed"
                 } else {
                     "@ensures failed"

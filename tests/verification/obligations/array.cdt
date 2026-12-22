@@ -1,0 +1,6 @@
+@requires(len(xs) > 0)
+@ensures(result == xs[0])
+func first(xs: Array[int]) -> int:
+	return xs[0]
+func main() -> void:
+	println(first([2,3]))

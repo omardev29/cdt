@@ -33,10 +33,23 @@ impl Checker<'_> {
         let result = |value, error| Type::Result(value, Atom::StdError(error));
         let bytes = Type::Array(Atom::Number(Number::U8));
         let (ty, args) = match (operation, args.as_slice()) {
-            (ContractRequires | ContractEnsures, [value]) => (
-                Type::Void,
-                vec![self.expect(value, Type::Bool, guaranteed)?],
-            ),
+            (ContractInvariant, _) if !self.contracts => {
+                return Err(Diagnostic::new(
+                    position,
+                    "enable @invariant with --contracts",
+                ));
+            }
+            (ContractSnapshot, [value]) => {
+                let value = self.expression(value, None, guaranteed)?;
+                (value.ty, vec![value])
+            }
+            (ContractRequires | ContractEnsures | ContractInvariant, [value]) => {
+                let predicate = self.expect(value, Type::Bool, guaranteed)?;
+                if operation != ContractRequires {
+                    crate::verification::contracts::check_resolved(&predicate)?;
+                }
+                (Type::Void, vec![predicate])
+            }
 
             (Print | Println, [value] | [_, value]) => {
                 if let [selector, _] = args.as_slice() {

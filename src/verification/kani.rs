@@ -11,7 +11,8 @@ use crate::{backend::rust::SourceMap, cli::Options};
 pub struct Request {
     pub file: Option<PathBuf>,
     pub harness: Option<String>,
-    pub unwind: u32,
+    pub unwind: Option<u32>,
+    pub ir: Option<String>,
 }
 
 pub fn run(
@@ -19,8 +20,12 @@ pub fn run(
     options: &Options,
     source_map: &SourceMap,
     domains: &[Value],
+    text_inputs: bool,
 ) -> Result<(), String> {
     let request = options.verification.as_ref().unwrap();
+    // UTF-8 validation grows steeply with the unwinding depth. Preserve
+    // Kani unwinding assertions, so an insufficient bound stays inconclusive.
+    let unwind = request.unwind.unwrap_or(if text_inputs { 5 } else { 10 });
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let command = || {
         let mut command = Command::new(&cargo);
@@ -43,15 +48,19 @@ pub fn run(
         .unwrap_or_else(crate::cli::native_linux_target);
     let mut report = json!({
         "engine": "kani",
+        "ir_equivalence":request.ir,
+        "automatic_input_bounds": request.file.is_none().then(||json!({"array_elements":super::automatic::MAX_LEN,"utf8_bytes":super::automatic::MAX_LEN})),
         "version": version,
         "edition": options.edition.unwrap_or(2027),
         "target": target,
         "profile": "hosted-verification",
         "optimization": "0",
-        "default_unwind": request.unwind,
+        "default_unwind": unwind,
         "harness_filter": request.harness,
         "harness_file": request.file,
         "assumptions": [
+            "Discarded console writes evaluate their arguments but omit formatting and OS output",
+            "Symbolic class inputs range over stored fields without running constructors",
             "Symbolic inputs are restricted by the selected harness assumptions",
             "A declared Kani harness unwind annotation can override the default",
             "Dependencies are subject to Kani's execution model, including sequential treatment of concurrency"
@@ -75,9 +84,9 @@ pub fn run(
             "kani-results.json",
         ]);
         if let Some(name) = &request.harness {
-            run.args(["--harness", name, "--unwind", &request.unwind.to_string()]);
+            run.args(["--harness", name, "--unwind", &unwind.to_string()]);
         } else {
-            run.args(["--default-unwind", &request.unwind.to_string()]);
+            run.args(["--default-unwind", &unwind.to_string()]);
         }
         let output = run.output().map_err(|error| error.to_string())?;
         let detail = format!(

@@ -1,0 +1,25 @@
+class Point:
+	var x: int = 1
+@requires(len(xs) > 0)
+@ensures(result == xs[0])
+func overwrite(xs: Array[int]) -> int:
+	auto old = xs[0]
+	xs[0] = 4
+	return old
+@ensures(result == p.x)
+func move_point(p: Point) -> int:
+	auto old = p.x
+	p.x = 0
+	return old
+@ensures(result == len(s))
+func append(s: String) -> int:
+	auto n = len(s)
+	s.append("!")
+	return n
+func main() -> void:
+	auto a = [2,3]
+	var s: String = "Δ"
+	auto p = Point.new()
+	println(overwrite(a))
+	println(move_point(p))
+	println(append(s))

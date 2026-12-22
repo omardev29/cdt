@@ -341,6 +341,33 @@ impl Parser {
     }
 
     fn statement_line(&mut self, statements: &mut Vec<Statement>) -> Result<(), Diagnostic> {
+        while self.take_if(&Kind::At) {
+            let at = self.peek().position;
+            if self.name()? != "invariant" {
+                return Err(Diagnostic::new(at, "expected @invariant before a loop"));
+            }
+            self.expect(Kind::LeftParen, "expected '(' after @invariant")?;
+            let value = self.expression(0)?;
+            self.expect(Kind::RightParen, "expected ')' after invariant")?;
+            self.expect(Kind::Newline, "expected newline after invariant")?;
+            if !matches!(self.peek().kind, Kind::At | Kind::While | Kind::For) {
+                return Err(Diagnostic::new(
+                    at,
+                    "@invariant must immediately precede while or for",
+                ));
+            }
+            statements.push(Statement {
+                position: at,
+                kind: StatementKind::Discard(Expression {
+                    position: at,
+                    kind: ExpressionKind::Call(
+                        "#contract_invariant".into(),
+                        vec![Argument { name: None, value }],
+                        vec![],
+                    ),
+                }),
+            });
+        }
         let position = self.peek().position;
         let kind = if self.peek().kind == Kind::Func {
             StatementKind::Nested(self.function(false, false)?)

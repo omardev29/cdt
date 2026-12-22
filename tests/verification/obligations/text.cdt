@@ -1,0 +1,6 @@
+@requires(len(x) > 0)
+@ensures(result == len(x))
+func count(x: str) -> int:
+	return len(x)
+func main() -> void:
+	println(count("Δ"))
