@@ -50,7 +50,7 @@ pub fn run(
     let mut report = json!({
         "engine": "kani",
         "ir_equivalence":request.ir,
-        "automatic_input_bounds": request.file.is_none().then(||json!({"array_elements":super::automatic::MAX_LEN,"utf8_bytes":super::automatic::MAX_LEN})),
+        "automatic_input_bounds": (request.file.is_none() && request.opt.is_none() && request.ir.is_none()).then(||json!({"array_elements":super::automatic::MAX_LEN,"utf8_bytes":super::automatic::MAX_LEN})),
         "version": version,
         "edition": options.edition.unwrap_or(2027),
         "target": target,

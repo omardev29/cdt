@@ -33,10 +33,12 @@ export PATH="$ELAN_HOME/bin:$PATH"
 cd "$work/backends/lean"
 lean --version
 # Use the release's prebuilt Aeneas and only its Mathlib import closure.
-mapfile -t modules < <(grep -hER '^(public |meta )*import Mathlib' Aeneas AeneasMeta --include='*.lean' |
-    sed -nE 's/.*import (Mathlib[^ ]*).*/\1/p' | sort -u)
+mapfile -t modules < <(grep -hER '^(public |meta )*import (all )?Mathlib' Aeneas AeneasMeta --include='*.lean' |
+    sed -nE 's/.*import (all )?(Mathlib[^ ]*).*/\2/p' | sort -u)
 (( ${#modules[@]} > 0 ))
 lake exe cache get "${modules[@]}"
+# Aeneas also imports this Batteries module outside the Mathlib closure.
+lake build Batteries.Data.BitVec.Lemmas
 cat >> Model.lean <<'LEAN'
 
 #guard (match (model.fn_0 6#i64).match with | .ok (.Ok n) => n.val == 7 | _ => false)

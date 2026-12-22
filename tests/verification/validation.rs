@@ -153,3 +153,22 @@ fn checks_other_levels_and_unsafe_domains() {
         "counterexample",
     );
 }
+
+#[test]
+#[ignore = "requires Kani"]
+fn fixed_array_optimizer_proof_uses_the_declared_length() {
+    let n = Inputs::new("optimizer-fixed").next(5, 9);
+    let case = Case::new(&format!(
+        "@ensures(result == xs[{last}])\nfunc pick(xs: [int; {n}]) -> int:\n\treturn xs[{last}]\nfunc main() -> void:\n\treturn\n",
+        last = n - 1
+    ));
+    let result = report(
+        &case,
+        &["--contracts", "--verify-opt", "pick", "program.cdt"],
+        "verified",
+    );
+    assert!(result["automatic_input_bounds"].is_null());
+    assert_eq!(result["optimizer_validation"]["function"], "pick");
+    assert_eq!(result["optimizer_validation"]["baseline"], "0");
+    assert_eq!(result["optimizer_validation"]["candidate"], "3");
+}

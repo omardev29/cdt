@@ -487,6 +487,7 @@ rustup toolchain install nightly-2026-11-25 --profile minimal
 cdt --export-lean=aeneas tests/verification/models/app.cdt -o "$AE/backends/lean/Model.lean"
 cd "$AE/backends/lean"
 lake exe cache get
+lake build Batteries.Data.BitVec.Lemmas
 lake env lean Model.lean
 ```
 
