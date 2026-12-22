@@ -231,14 +231,16 @@ func main() -> void:
 	println(increment(6))
 ```
 
-With cdt installed, choose any check. Kani needs rustup and Kani 0.68.0. Lean needs [Lean 4.19.0](https://github.com/leanprover/lean4/releases/tag/v4.19.0) on `PATH`.
+With cdt installed, choose any check. Kani needs rustup and Kani 0.68.0. Direct export uses [Lean 4.19.0](https://github.com/leanprover/lean4/releases/tag/v4.19.0) on `PATH`.
 
 ```sh
 cdt --contracts app.cdt -o app && ./app                  # Runtime check for 6
 cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup  # Once
 cdt --contracts --verify=kani app.cdt                    # Expect "outcome":"verified"
 cdt --contracts --verify-ir increment app.cdt           # Compare scalar IR with generated Rust
+cdt --contracts --verify-opt increment -O3 app.cdt      # Compare against -O0
 cdt --export-lean app.cdt -o Model.lean && lean Model.lean  # Fresh file, expect exit 0
+cdt --export-lean=aeneas app.cdt -o RustModel.lean    # Optional Aeneas + Charon extraction
 ```
 
-Kani checks all 101 allowed inputs and the call from `main`. Use `@invariant(condition)` above a loop for bounded checks. Lean proves the scalar model. [Scope, limits and troubleshooting](docs/verification.md).
+Kani checks all 101 allowed inputs and the call from `main`. Use `@invariant(condition)` above a loop for bounded checks. Direct Lean checks the contract model. Aeneas extracts Rust definitions for separate proofs. [Scope, limits and troubleshooting](docs/verification.md).

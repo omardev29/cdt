@@ -22,18 +22,14 @@ pub fn compile(options: &Options) -> Result<(), String> {
     if loaded.library
         && options.mode == Mode::Build
         && options.verification.is_none()
-        && !options.lean
+        && options.lean.is_none()
     {
         return Err(
             "a library has no executable entry; use cdt --check or import it from an application"
                 .into(),
         );
     }
-    let lean = options
-        .lean
-        .then(|| crate::verification::lean::export(&loaded.program))
-        .transpose()
-        .map_err(|error| loaded.sources.render(&[error]))?;
+    use crate::verification::{self, Lean};
     let domains = options
         .verification
         .as_ref()
@@ -44,7 +40,7 @@ pub fn compile(options: &Options) -> Result<(), String> {
                 loaded.sources.maps(),
             )
         });
-    let names = if options.verification.is_some() {
+    let names = if options.verification.is_some() || options.lean.is_some() {
         loaded
             .program
             .functions
@@ -58,6 +54,30 @@ pub fn compile(options: &Options) -> Result<(), String> {
         .map_err(|error| loaded.sources.render(&[error]))?;
     let mut program = semantics::check(loaded.program, &loaded.foreign, options.contracts)
         .map_err(|error| loaded.sources.render(&[error]))?;
+    let proof_rust = |program: &crate::ir::Program| {
+        rust::emit(
+            program,
+            false,
+            options.runtime,
+            loaded.sources.maps(),
+            &loaded.foreign,
+            true,
+        )
+    };
+    let lean = if options.lean == Some(Lean::Aeneas) {
+        Some(verification::aeneas::extract(
+            &proof_rust(&program),
+            &names,
+            &contracts,
+        )?)
+    } else if options.lean == Some(Lean::Direct) {
+        Some(
+            verification::lean::export(&program, &names, &contracts)
+                .map_err(|error| loaded.sources.render(&[error]))?,
+        )
+    } else {
+        None
+    };
     if let Some(lean) = lean {
         use std::{fs::OpenOptions, io::Write};
         let path = options
@@ -73,6 +93,20 @@ pub fn compile(options: &Options) -> Result<(), String> {
             .write_all(lean.as_bytes())
             .map_err(|error| error.to_string());
     }
+    let baseline = options
+        .verification
+        .as_ref()
+        .and_then(|v| v.opt.as_ref())
+        .map(|name| {
+            verification::optimizer::baseline(
+                &program,
+                &names,
+                &contracts,
+                name,
+                proof_rust(&program),
+            )
+        })
+        .transpose()?;
     crate::optimize::run(&mut program, options.optimization);
     if loaded.foreign.native.is_some() {
         eprintln!(
@@ -134,7 +168,9 @@ pub fn compile(options: &Options) -> Result<(), String> {
     )
     .map_err(|e| format!("cannot write temporary Rust project: {e}"))?;
     if let Some(request) = &options.verification {
-        let harness = if request.file.is_none() {
+        let harness = if let Some(baseline) = baseline {
+            baseline.finish(&program, &rust)?
+        } else if request.file.is_none() {
             crate::verification::automatic::generate(&program, &contracts, request, &names)?
         } else {
             Default::default()

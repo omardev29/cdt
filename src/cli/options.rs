@@ -15,8 +15,9 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     --cfg NAME=BOOL      Set a Boolean directive flag\n\
     --deny-unsafe        Reject unsafe code and uninspected foreign artifacts\n\
     --contracts          Enable runtime and verification contracts\n\
-    --export-lean        Emit a Lean model for supported contracted functions\n\
+    --export-lean[=direct|aeneas]  Export Lean directly or via Rust\n\
     --verify=kani        Verify generated Rust and emit a JSON outcome\n\
+    --verify-opt NAME    Check cdt optimizations against -O0 with Kani (default -O3)\n\
     --verify-ir NAME     Compare scalar IR and emitted Rust with Kani\n\
     --harness-file PATH  Load Rust #[kani::proof] harnesses\n\
     --harness NAME       Select a Kani proof harness\n\
@@ -60,7 +61,7 @@ impl Runtime {
 
 pub struct Options {
     pub contracts: bool,
-    pub lean: bool,
+    pub lean: Option<crate::verification::Lean>,
     pub verification: Option<Box<crate::verification::kani::Request>>,
     pub deny_unsafe: bool,
     pub runtime: Runtime,
@@ -81,7 +82,7 @@ impl Options {
     pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
         Self {
             contracts: false,
-            lean: false,
+            lean: None,
             verification: None,
             runtime: Runtime::Hosted,
             deny_unsafe: false,
@@ -115,7 +116,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     let mut locked = false;
     let mut runtime = None;
     let mut deny_unsafe = false;
-    let (mut contracts, mut lean) = (false, false);
+    let (mut contracts, mut lean) = (false, None);
+    let mut opt = None;
     let mut ir = None;
     let (mut verify, mut harness_file, mut harness, mut unwind) = (false, None, None, None);
     let mut edition = None;
@@ -140,11 +142,31 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
                 });
             }
             (true, Some("--contracts")) => contracts = true,
-            (true, Some("--export-lean")) => {
-                lean = true;
+            (
+                true,
+                Some(flag @ ("--export-lean" | "--export-lean=direct" | "--export-lean=aeneas")),
+            ) => {
+                use crate::verification::Lean;
+                if lean.is_some() {
+                    return Err("select only one Lean exporter".into());
+                }
+                lean = Some(if flag == "--export-lean=aeneas" {
+                    Lean::Aeneas
+                } else {
+                    Lean::Direct
+                });
                 contracts = true;
             }
             (true, Some("--verify=kani")) => verify = true,
+            (true, Some("--verify-opt")) if opt.is_none() => {
+                verify = true;
+                opt = Some(
+                    args.next()
+                        .and_then(|s| s.into_string().ok())
+                        .filter(|s| !s.starts_with('-'))
+                        .ok_or("--verify-opt requires a function name")?,
+                );
+            }
             (true, Some("--verify-ir")) if ir.is_none() => {
                 verify = true;
                 ir = Some(
@@ -272,7 +294,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             runtime.name()
         ));
     }
-    if lean && (verify || mode != Mode::Build || release || runtime.minimal()) {
+    if lean.is_some()
+        && (verify
+            || mode != Mode::Build
+            || release
+            || runtime.minimal()
+            || optimization.is_some_and(|l| l != "0"))
+    {
         return Err("--export-lean generates a Lean file in the hosted profile".into());
     }
     if !verify && (harness_file.is_some() || harness.is_some() || unwind.is_some()) {
@@ -283,16 +311,26 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             || release
             || output.is_some()
             || runtime.minimal()
-            || optimization.is_some_and(|level| level != "0"))
+            || (opt.is_none() && optimization.is_some_and(|level| level != "0")))
     {
         return Err("--verify=kani uses the hosted -O0 profile with no executable output".into());
     }
     if ir.is_some() && (harness.is_some() || harness_file.is_some()) {
         return Err("--verify-ir generates its own harness".into());
     }
+    if opt.is_some() {
+        if ir.is_some() || harness.is_some() || harness_file.is_some() || optimization == Some("0")
+        {
+            return Err(
+                "--verify-opt needs a nonzero optimization level and its own harness".into(),
+            );
+        }
+        optimization.get_or_insert("3");
+    }
     let verification = verify.then(|| {
         Box::new(crate::verification::kani::Request {
             ir,
+            opt,
             file: harness_file,
             harness,
             unwind,

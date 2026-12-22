@@ -691,7 +691,9 @@ This section specifies the planned cdt interface. The compilation host tested in
 | `--verify=kani` | Invoke the optional Kani extension and report evidence and limits. |
 | `--verify-ir NAME` | Use Kani to compare a supported scalar IR function with its hosted Rust translation. |
 | `--contracts` | Enable the optional runtime and verification contract extension. |
-| `--export-lean` | Emit a Lean model for supported contracted functions. |
+| `--export-lean[=direct]` | Emit Lean definitions and contract theorems from supported typed IR. |
+| `--export-lean=aeneas` | Extract Lean definitions from the hosted verification Rust using optional Charon and Aeneas. |
+| `--verify-opt NAME` | Validate the selected optimized translation against the original using Kani. Defaults to `-O3`. |
 
 `-R` applies semantic checks and FFI policy before export and may resolve dependency signatures. The exported project protects its files against accidental overwrite. Verbose annotations have no effect on the program. Without `-R`, Rust can be generated in a working directory and retained when requested for diagnosis.
 
@@ -867,7 +869,7 @@ Automatic Kani harnesses assume only the checked function's own preconditions an
 
 The experimental `--verify-ir NAME` mode compares scalar returns of an independent interpretation of typed IR with the emitted hosted Rust function at `-O0`. It checks arithmetic ranges and comparison reachability under the selected domain. This evidence excludes optimizer transformations and native code.
 
-The experimental Lean exporter translates loaded C∆ syntax directly into scalar definitions and theorems. Aeneas remains a possible future Rust extraction route. Only a separate Lean check establishes the generated theorem.
+The experimental direct exporter models pure acyclic functions, branches, scalar records and checked integer arithmetic including multiplication. Only a separate Lean check establishes the generated theorem under its hypotheses. The optional Aeneas route extracts definitions from Rust and requires separate proof statements. Optimizer validation compares one deterministic function before and after cdt optimization under the same inputs and bounds. Shared backend errors, downstream optimization and machine code remain outside this check.
 
 - [Kani documentation](https://model-checking.github.io/kani/)
 - [Aeneas](https://github.com/AeneasVerif/aeneas)

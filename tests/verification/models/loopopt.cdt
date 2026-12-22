@@ -1,0 +1,11 @@
+@requires(x >= 0 and x <= 100)
+@ensures(result == x + 10)
+func accumulate(x: int) -> int:
+	auto i = 0
+	auto total = 0
+	while i < 5:
+		total += i
+		i += 1
+	return x + total
+func main() -> void:
+	println(accumulate(1))

@@ -1,7 +1,7 @@
 # Verification on Linux with cdt 0.14
 
 A contract states what a caller must supply and what a function promises on
-normal return. Start with the same source for all three checks. Each answers
+normal return. Start with the same source for the checks below. Each answers
 a different question.
 
 | Check | What passes | What remains open |
@@ -9,7 +9,9 @@ a different question.
 | Run a build with `--contracts` | Every executed contract check passed on this run | Other inputs, branches and callers |
 | `--contracts --verify=kani` | The selected harnesses passed Kani's checks on generated hosted Rust under their assumptions and bounds | Unselected callers, other builds, real thread schedules and behavior outside the model |
 | `--verify-ir NAME` | A scalar IR reference calculation agrees with emitted Rust on the selected domain | Other functions, optimizer passes, native code and correctness of the reference model |
-| `--export-lean` followed by `lean` | Lean checked a theorem about each exported scalar definition for every input satisfying its hypotheses | Whether those inputs exist and whether compilation preserves the model |
+| `--verify-opt NAME` | Two translations return the same value within the checked domain | Shared backend errors and other programs |
+| `--export-lean=aeneas` followed by Lake | The extracted Rust definitions typecheck | Contract proofs and source correspondence |
+| `--export-lean` followed by `lean` | Lean checked a theorem about each exported definition for every input satisfying its hypotheses | Whether those inputs exist and whether compilation preserves the model |
 
 There is no meaningful single percentage of the language verified. The unit
 of coverage is a harness or a theorem. A filtered body proof can pass even if a caller violates the contract.
@@ -80,7 +82,7 @@ each time. The table assumes `main` still calls `increment(6)` unless stated.
 | Replace `>` in the postcondition with `<` | Postcondition fails | Counterexample | Proof fails |
 | Remove the entire `@requires` line | Prints 7 | Counterexample at the largest signed 64-bit input | Cannot prove the upper bound |
 | Require `x > 0 and x < 0` | Precondition fails | Body inconclusive, `caller_main` fails | Theorem passes vacuously |
-| Return `x * x` | Prints 36 | Counterexample, e.g. zero | Export rejects multiplication |
+| Return `x * x` | Prints 36 | Counterexample, e.g. zero | Proof fails at zero |
 
 A vacuous proof is logically valid. From contradictory hypotheses any
 conclusion follows. Keep the automatic Kani reachability check or supply
@@ -217,13 +219,13 @@ inductive proof for arbitrary trip counts nor a termination proof.
 
 ### What cdt generates
 
-The verifier runs on a temporary hosted Cargo project at `-O0`. Use a
+Except for `--verify-opt`, the verifier uses a temporary hosted Cargo project at `-O0`. Use a
 separate invocation for `-R`, `--check`, release builds, executable
 output or Lean export. The minimal libc and bare runtimes are outside
 this profile. In a discarded `print` or `println` statement the verifier evaluates
 the argument, preserving calls and checks, and omits formatting and OS
 output. cdt makes fatal runtime paths panic so Kani can observe
-failures. A proof does not cover the optimizer or final binary.
+failures. Ordinary harnesses exclude the optimizer and final binary.
 
 Without a manual file, cdt generates one Rust proof entry point
 (a *harness*) per contracted function. For `increment`, cdt follows these steps.
@@ -384,70 +386,132 @@ A shared frontend error, incorrect precondition translation or incorrect
 reference rule can escape detection. Both paths use Rust and Kani. This
 check excludes the optimizer, machine code, effects and Lean correspondence.
 
+## Comparing optimizations with Kani
+
+```sh
+cdt --contracts --verify-opt accumulate -O3 --unwind 12 tests/verification/models/loopopt.cdt
+```
+
+This checks **one translation**. In [the example](../tests/verification/models/loopopt.cdt)
+the original loop sums 0 through 4. The optimized body adds 10 to an
+unknown input. The test suite also varies the loop bound with `CDT_TEST_SEED`
+and inspects both Rust files to ensure the loop actually disappeared.
+
+1. cdt resolves the named function and emits a reference Rust module before
+   running any optimization pass. It keeps the original callees, checks and
+   contract helpers in that module.
+2. cdt runs the actual requested passes on typed IR and emits a second
+   Rust implementation. Choose `-O1`, `-O2`, `-O3` (default), `-Os` or `-Oz`.
+3. Kani supplies the same symbolic values to both versions. Only the
+   original root preconditions restrict the domain. Both versions execute
+   their own assertions. The harness requires a reachable domain and
+   comparison, successful completion within bounds and equal return values.
+4. Read `optimizer_validation.function`, `baseline`, `candidate`, the
+   unwind setting and the checks in the JSON report. A counterexample may
+   expose an original panic, a broken contract or a changed result. An
+   insufficient unwind bound is inconclusive even if the optimized version
+   contains no loop. CI deliberately corrupts a folded constant to check
+   that the equality assertion fails.
+
+Use one unambiguous synchronous function returning `int` or `bool` with
+scalar or fixed-array inputs of those element types. Use `--contracts` for
+annotations. This mode owns the harness. It excludes module state,
+observable effects, foreign calls, mutable parameters and asynchronous
+work. Unsupported requests fail before a proof. Two runs that both panic
+cannot establish success. Identical translations can pass even if no pass
+fired. Both share the Rust emitter and proof runtime. Use `--verify-ir`
+separately to check the smaller reference interpreter subset. Neither
+check establishes correctness of a pass for all programs or of LLVM.
+
 ## Lean in detail
 
-### Export boundary
+### Direct export from typed IR
 
-cdt writes Lean directly in Rust, without Aeneas or a Rust extraction step.
-[The exporter](../src/verification/lean.rs) reads the loaded C∆ syntax
-before contract instrumentation and Rust emission. The driver also
-requires successful semantic checking before writing the file. It skips
-unannotated functions, including `main`. At least one contracted function
-must exist. **Every** contracted function must meet all of these rules.
-
-* Concrete `int` or `bool` inputs and result, with at least one `@ensures`.
-* Exactly one statement of the form `return expression`. No local bindings,
-  branches, loops, function calls, recursion, mutation or I/O.
-* Only the predicate operators listed above, excluding multiplication
-  even by a literal. Write `x + x` for doubling. Use explicitly Boolean
-  operands for logical operations.
-
-An unsupported definition stops the entire export with a diagnostic.
-Keep a pure core in a separate verification input if needed. Export uses
-the hosted profile and creates a new file, defaulting to the input path
-with a `.lean` suffix. Existing files are protected. Use `&&` so a stale
-file can never pass as the output of a failed export.
-
-### What Lean checks
-
-For each function cdt emits a definition in namespace `Cdelta` and a
-theorem named like `cdt_increment_0_contract`. Parameters become `arg0`,
-`arg1` and so on. Boolean values use `Bool`. Comparisons become decidable
-propositions converted to Boolean values. Integers use mathematical
-`Int` with the explicit predicate
-
-```lean
-def InI64 (n : Int) : Prop := -9223372036854775808 ≤ n ∧ n ≤ 9223372036854775807
+```sh
+cdt --export-lean=direct tests/verification/models/pure.cdt -o Model.lean
+lean Model.lean
 ```
 
-For the example, the theorem has this meaning in mathematical shorthand.
+The short spelling `--export-lean` selects this same path. Both exporters
+enable contract processing and use the hosted unoptimized profile. Give
+each command a fresh output path. cdt typechecks first and refuses to
+overwrite an existing file. Export success only means the model was written.
 
-```text
-For every integer x,
-  assuming InI64(x) and 0 ≤ x ≤ 100,
-  prove increment(x) > x
-    and InI64(x + 1)
-    and InI64(increment(x)).
+The [example](../tests/verification/models/pure.cdt) defines a point with
+an integer and a Boolean field. Its score is zero when disabled and the
+square of its coordinate otherwise. The proof states that every score is
+between 0 and 10,000 given a coordinate between −100 and 100.
+
+* Each contracted function requires an `@ensures`. cdt writes a definition
+  and a theorem named after the function and its internal index. It models
+  `int` as mathematical `Int` with signed 64-bit bounds, `bool` as `Bool`
+  and plain classes with scalar fields as Lean structures. It supports
+  record construction and field reads. Identity and mutable aliases are
+  outside the model.
+* cdt substitutes local values and expands pure, synchronous, nonrecursive
+  calls. Root requirements become hypotheses. Nested requirements are proof
+  obligations on the paths where the call occurs. See the deliberately
+  invalid [caller](../tests/verification/models/call.cdt). Only contracted
+  roots are selected. Run automatic Kani to include unannotated callers.
+* Conditional expressions and returning branches translate to Lean
+  conditionals. A trailing return can supply the fallback. Branch tests
+  and short-circuit conditions guard obligations. The [guarded increment](../tests/verification/models/branch.cdt)
+  therefore needs no extra assumption at the maximum integer.
+* Addition, subtraction, negation and multiplication carry intermediate
+  range checks. The generated tactics simplify definitions, split cases
+  and use `omega` for integer reasoning. For products cdt suggests factor
+  bounds from literals and the safe square threshold 3,037,000,499. Lean
+  must prove each bound before using the absolute-value product lemma.
+  A separate lemma handles nonnegative squares. General nonlinear
+  arithmetic can defeat this automation even for a true statement.
+* Unsupported operations such as division, loops, recursion, effectful
+  calls or unsupported field types in an exported computation produce a
+  diagnostic. Expansion is limited to 64 active calls and 16,384 expression
+  visits per root, with additional expression length limits.
+
+Inspect every hypothesis. Contradictory assumptions make a theorem vacuous.
+Lean checks the resulting proof term. A failed tactic leaves an open
+obligation and does not by itself supply a counterexample.
+
+### Extracting Rust with Aeneas
+
+Install the [Linux x86-64 bundle](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.22-6aaefc2).
+The [CI script](../.github/scripts/test-aeneas.sh) pins archive checksums,
+Charon's nightly and elan. Keep the matching `charon`, `charon-driver`,
+`aeneas` and `backends/lean` together. With elan installed and the extracted
+directory in `AE`, run from this checkout:
+
+```sh
+export PATH="$AE:$PATH"
+rustup toolchain install nightly-2026-11-25 --profile minimal
+cdt --export-lean=aeneas tests/verification/models/app.cdt -o "$AE/backends/lean/Model.lean"
+cd "$AE/backends/lean"
+lake exe cache get
+lake env lean Model.lean
 ```
 
-Each integer input bound and each requirement is a hypothesis.
-Each postcondition, every collected negation, addition and subtraction
-bound, and the final integer result bound are goals. This catches
-intermediate overflow even when a later subtraction brings the answer
-back into range. Bounds also come from arithmetic in predicates.
-The exporter collects them structurally, including both sides of Boolean
-operations. This can require more than a short-circuited execution.
-Arithmetic in a requirement is considered under the theorem's hypotheses.
-The theorem gives no safety guarantee for evaluating that requirement
-on an input outside its domain.
+The backend pins Lean and Mathlib 4.36.0. The first check needs network
+access for the toolchain and packages. These tools are optional. Normal
+cdt builds and direct export have no dependency on them.
 
-The generated proof uses `simp` to unfold definitions and simplify the
-goal, then `omega` for integer arithmetic. Lean's kernel checks the
-resulting proof. No loop bound is involved. Export success only means
-cdt wrote a file. Run Lean and check its exit status. A failed tactic
-can indicate a false claim, a missing range hypothesis, a translation
-problem or a limitation of proof automation. Read the remaining goals.
-A failed proof alone supplies no concrete failing input.
+cdt emits standalone verification Rust with checked arithmetic, panic
+paths and contract assertions. The proof profile omits console output.
+Charon (`bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9`) reads Rust through
+rustc and produces low-level borrow calculus (LLBC). Aeneas translates
+that representation into Lean. cdt selects contracted free functions,
+or all free functions when there are no contracts, and records the
+symbol mapping in the file header. It rejects missing tools, version
+mismatches, external runtime dependencies, extraction failures and
+missing root definitions. It never silently switches exporters.
+
+The extracted `model.fn_0` in this example returns an Aeneas computation
+containing a Rust result. Its precondition becomes `massert` and the
+addition uses `I64.checked_add`. CI checks the model on 6 and 101,
+expecting 7 and an assertion failure respectively. Typechecking these
+definitions and testing two inputs leaves the universal contract open.
+State and prove that theorem separately against the extracted semantics.
+The two exporters use different models and do not establish equivalence
+with one another.
 
 ### Trust and reproducibility
 
@@ -465,7 +529,7 @@ unwinding and rejected exports. With both pinned tools available, run
 ```sh
 cargo test --frozen --test verification
 cargo test --frozen --release --test verification -- --ignored --test-threads 2
-cargo test --frozen --release --bin cdt -- --ignored detects_corrupted_rust_return_value
+cargo test --frozen --release --bin cdt -- --ignored verification::
 ```
 
 The last two commands run the external-tool cases. `CDT_LEAN` can point the

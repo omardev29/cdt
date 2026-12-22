@@ -1,3 +1,10 @@
+pub mod aeneas;
+pub mod optimizer;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lean {
+    Direct,
+    Aeneas,
+}
 pub mod automatic;
 pub mod contracts;
 mod equivalence;

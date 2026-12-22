@@ -1,0 +1,6 @@
+@requires(x >= 0 and x <= 100)
+@ensures(result > x)
+func increment(x: int) -> int:
+	return x + 1
+func main() -> void:
+	println(increment(6))

@@ -1,0 +1,9 @@
+@requires(x >= 0)
+@ensures(result == x)
+func identity(x: int) -> int:
+	return x
+@ensures(result == x)
+func call(x: int) -> int:
+	return identity(x)
+func main() -> void:
+	return

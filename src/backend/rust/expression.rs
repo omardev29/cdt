@@ -412,6 +412,9 @@ impl Emitter<'_> {
             Operator::Add => value,
             Operator::Not | Operator::Complement => format!("!({value})"),
             Operator::Subtract if number.is_some_and(Number::floating) => format!("-({value})"),
+            Operator::Subtract if self.verification => format!(
+                "(match ({value}).checked_neg() {{ Some(n)=>n, None=>panic!(\"integer overflow\") }})"
+            ),
             Operator::Subtract => {
                 self.fatal = true;
                 format!(
@@ -517,6 +520,11 @@ impl Emitter<'_> {
     }
 
     fn checked(&mut self, left: &str, method: &str, right: &str, failure: &str) -> String {
+        if self.verification {
+            return format!(
+                "(match ({left}).{method}({right}) {{ Some(n)=>n, None=>panic!({failure:?}) }})"
+            );
+        }
         self.fatal = true;
         format!("({left}).{method}({right}).unwrap_or_else(|| cdt_fatal({failure:?}))")
     }

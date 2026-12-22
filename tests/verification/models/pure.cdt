@@ -1,0 +1,23 @@
+class Point:
+	var x: int = 0
+	var ok: bool = true
+func square(x: int) -> int:
+	return x * x
+@requires(p.x >= -100 and p.x <= 100)
+@ensures(result >= 0)
+@ensures(result <= 10000)
+func score(p: Point) -> int:
+	if p.ok:
+		return square(p.x)
+	return 0
+@ensures(result >= x and result >= y)
+func maximum(x: int, y: int) -> int:
+	if x > y:
+		return x
+	else:
+		return y
+@ensures(result.x == 0)
+func origin() -> Point:
+	return Point.new()
+func main() -> void:
+	println(maximum(1,2))

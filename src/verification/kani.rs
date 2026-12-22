@@ -13,6 +13,7 @@ pub struct Request {
     pub harness: Option<String>,
     pub unwind: Option<u32>,
     pub ir: Option<String>,
+    pub opt: Option<String>,
 }
 
 pub fn run(
@@ -54,7 +55,8 @@ pub fn run(
         "edition": options.edition.unwrap_or(2027),
         "target": target,
         "profile": "hosted-verification",
-        "optimization": "0",
+        "optimization": options.optimization,
+        "optimizer_validation":request.opt.as_ref().map(|name| json!({"function":name,"baseline":"0","candidate":options.optimization,"scope":"cdt IR transformations before rustc"})),
         "default_unwind": unwind,
         "harness_filter": request.harness,
         "harness_file": request.file,

@@ -20,7 +20,9 @@ fn report(case: &Case, arguments: &[&str], expected: &str) -> Value {
     let report: Value = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("{error}: {}", stderr(&output)));
     assert_eq!(report["outcome"], expected, "{report}");
-    assert_eq!(report["optimization"], "0");
+    if report["optimizer_validation"].is_null() {
+        assert_eq!(report["optimization"], "0");
+    }
     assert_eq!(report["edition"], 2027);
     report
 }
@@ -112,12 +114,12 @@ fn emits_lean_bounds_and_rejects_unsupported_definitions() {
     assert!(text.contains("InI64"));
     fs::write(
         case.path("program.cdt"),
-        CONTRACT.replace("return x + 1", "return x * x"),
+        CONTRACT.replace("return x + 1", "return x / 2"),
     )
     .unwrap();
     let output = case.cdt(&["--export-lean", "-o", "Unsupported.lean", "program.cdt"]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("linear integer arithmetic"));
+    assert!(stderr(&output).contains("Lean export requires pure"));
     assert!(!case.path("Unsupported.lean").exists());
 }
 
@@ -251,3 +253,4 @@ fn lean_checks_a_real_theorem_and_rejects_an_invalid_contract() {
 }
 
 mod obligations;
+mod validation;
