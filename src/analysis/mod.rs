@@ -1,4 +1,6 @@
 //! Backend-independent checks on typed IR. This pass never rewrites the program.
+mod deep;
+pub use deep::{Level, analyze};
 mod arithmetic;
 mod collections;
 mod expressions;

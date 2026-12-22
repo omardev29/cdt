@@ -147,6 +147,8 @@ Integer arithmetic is checked in every profile. Explicit modular operations such
 
 cdt runs [static safety analysis](static-analysis.md) on typed IR before optimization. It rejects proven fatal operations on unconditional paths, including checked integer overflow, invalid shifts, invalid range steps and invalid direct indexing. It propagates values, narrows intervals along branches and analyzes bounded loops and direct calls. Failures on conditional paths can produce warnings. Unknown facts preserve runtime checks. Operations returning a recoverable `Result` keep their normal semantics. Optimization levels do not change these rules.
 
+These optional profiles are cdt extensions. A successful strict analysis applies to the [supported typed IR model](static-analysis.md#strict-analysis), with the declared input contracts. Runtime checks remain in force. Other conforming compilers need not use the same solver or support these profiles.
+
 The minimum signed value divided by `-1` overflows. Its remainder by `-1` is zero, including on a backend where the native remainder operator would fail. Integer division and remainder by zero are invalid. When the semantic rules establish a zero divisor and that the operation must be evaluated, cdt diagnoses the source. When this depends on execution, evaluation retains a fatal check. A semantically short-circuited operand does not trigger the diagnostic. Optimization levels do not change those rules.
 
 Power is right-associative. `2 ** 3 ** 2` is 512, and `-2 ** 2` is −4. The right operand admits a prefix. A signed or unsigned integer base requires a nonnegative integer exponent, retains the base type, and checks overflow. The full exponent must be checked before narrowing it or used directly in an exponentiation-by-squaring implementation. A floating base accepts a nonnegative integer or floating exponent. A known negative or NaN exponent is diagnosed during source checking, and encountering one at runtime is fatal. Supported floating powers follow the Rust operation, including its NaN and infinity result rules. `0 ** 0` yields one. A floating power may fold only when the target's semantics can be preserved.
@@ -678,6 +680,8 @@ This section specifies the planned cdt interface. The compilation host tested in
 | `-O3` | Favor execution speed with a larger evaluation budget and Rust optimization. |
 | `-Os`, `-Oz` | Favor size using the corresponding Rust optimization modes. |
 | `--release` | Select the release profile and default to `-O3`. An explicit optimization option overrides that default. |
+| `-fanalyze` | Analyze paths, memory and loop summaries. Report replayed counterexamples as warnings. |
+| `-fanalyze-ultra` | Enable contracts and require Z3 4.8.12 proofs of modeled safety and termination before emission. Unsupported or unresolved obligations block compilation. |
 | `-Wall`, `-Wextra` | Enable logic warnings and additional risk diagnostics. |
 | `-Werror`, `-w` | Promote enabled warnings or suppress ordinary warnings. |
 | `-Wname`, `-Wno-name`, `-Werror=name`, `-Wno-error=name` | Configure one [warning category](static-analysis.md). |

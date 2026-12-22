@@ -23,4 +23,6 @@ Each release is a working vertical slice. The positive counts are cumulative min
 | 0.15 | Release candidate and standard freeze review | Audit feature coverage against the draft, resolve gaps with executable conformance cases, and check offline reproducibility and backward compatibility of agreed semantics. Keep a separate negative and Rust-output suite. **350 positive cases.** |
 | 1.0 | Stable Linux compiler for the closed 2027 standard | Publish the tested Linux support matrix, the conformance report with **at least 350 positive compile-and-run cases**, an independent generated-Rust suite, the offline build procedure, an automatic Rust interoperability coverage report, and verification instructions and support limits. Release after the 2027 standard closes and the stable backend and Kani gates pass. |
 
+The [advanced and strict analysis profiles](docs/static-analysis.md) extend 0.14. The Linux proof job checks accepted programs, rejected obligations and deliberately corrupted abstract facts against pinned Z3.
+
 Windows native support remains a future platform track. The formal verification extension provides results for the harnesses and models it can check. The experimental Lean path has its own scoped acceptance criteria.

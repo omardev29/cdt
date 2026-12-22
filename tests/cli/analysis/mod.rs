@@ -261,3 +261,4 @@ fn avoids_diagnostics_for_safe_paths_and_folded_reads() {
         assert!(out.status.success(), "{body} {}", stderr(&out));
     }
 }
+mod deep;

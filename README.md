@@ -29,7 +29,7 @@ cdt --release examples/hello.cdt -o hello
 ./hello
 ```
 
-Every build and Rust export runs [static safety analysis](docs/static-analysis.md) before optimization. Use `cdt -Wall app.cdt` for logic warnings or `cdt -Wall -Wextra -Werror app.cdt` for stricter CI checks. Use `--script` for top-level statements. To inspect or separately build a Rust export, run the following.
+Every build and Rust export runs [static safety analysis](docs/static-analysis.md) before optimization. Use `cdt -Wall app.cdt` for logic warnings or `cdt -Wall -Wextra -Werror app.cdt` for stricter CI checks. Add `-fanalyze` to search for concrete failing inputs or `-fanalyze-ultra` to require safety and termination proofs on the supported subset (Z3 4.8.12 on PATH, contracts enabled). Use `--script` for top-level statements. To inspect or separately build a Rust export, run the following.
 
 ```sh
 cdt -R -verbose-rust examples/hello.cdt -o hello-rust

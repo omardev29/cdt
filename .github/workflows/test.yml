@@ -59,3 +59,15 @@ jobs:
           persist-credentials: false
       - name: Extract checked arithmetic and typecheck the generated model
         run: bash .github/scripts/test-aeneas.sh
+
+  analysis:
+    name: Linux strict analysis with Z3
+    runs-on: ubuntu-latest
+    container: rust:1.100.1-bookworm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check proofs and negative controls
+        run: bash .github/scripts/test-analysis.sh

@@ -17,6 +17,7 @@ const WALL: &[&str] = &[
     "conditional-fault",
 ];
 const EXTRA: &[&str] = &[
+    "counterexample",
     "float-equal",
     "invalid-conversion",
     "possible-overflow",
@@ -25,6 +26,7 @@ const EXTRA: &[&str] = &[
 
 #[derive(Default)]
 pub struct Warnings {
+    pub deep: bool,
     all: bool,
     extra: bool,
     error: bool,
@@ -67,7 +69,9 @@ impl Warnings {
         if self.silent {
             return None;
         }
-        let default = self.all && WALL.contains(&name) || self.extra && EXTRA.contains(&name);
+        let default = self.deep && name == "counterexample"
+            || self.all && WALL.contains(&name)
+            || self.extra && EXTRA.contains(&name);
         self.enabled
             .get(name)
             .copied()

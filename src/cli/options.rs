@@ -8,6 +8,8 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     -o PATH              Set the executable or exported project path\n\
     -R                   Emit a standalone Rust project\n\
     -verbose-rust        Include source locations with -R\n\
+    -fanalyze            Analyze symbolic paths, memory and loop summaries\n\
+    -fanalyze-ultra      Require safety and termination proofs with Z3\n\
     -Wall -Wextra        Enable logic warnings and additional checks\n\
     -Werror -w           Promote warnings to errors or silence warnings\n\
     -W[no-]NAME          Enable or disable a warning category\n\
@@ -62,6 +64,7 @@ impl Runtime {
 }
 
 pub struct Options {
+    pub analysis: crate::analysis::Level,
     pub warnings: crate::analysis::Warnings,
     pub contracts: bool,
     pub lean: Option<crate::verification::Lean>,
@@ -84,6 +87,7 @@ pub struct Options {
 impl Options {
     pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
         Self {
+            analysis: Default::default(),
             warnings: Default::default(),
             contracts: false,
             lean: None,
@@ -107,6 +111,7 @@ impl Options {
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String> {
     let mut args = args.into_iter();
+    let mut analysis = None;
     let mut warnings = crate::analysis::Warnings::default();
     let mut input = None;
     let mut output = None;
@@ -131,6 +136,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             (true, Some("--")) => flags = false,
             (true, Some("--help" | "-h")) => return Ok(Action::Help),
             (true, Some("--version" | "-V")) => return Ok(Action::Version),
+            (true, Some(level @ ("-fanalyze" | "-fanalyze-ultra"))) => {
+                if analysis.is_some() {
+                    return Err("select only one analysis level".into());
+                }
+                analysis = Some(if level == "-fanalyze" {
+                    crate::analysis::Level::Deep
+                } else {
+                    crate::analysis::Level::Ultra
+                });
+            }
             (true, Some("--script")) => script = true,
             (true, Some("--release")) => release = true,
             (true, Some("-verbose-rust")) => verbose = true,
@@ -329,6 +344,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         }
         optimization.get_or_insert("3");
     }
+    let analysis = analysis.unwrap_or_default();
+    if analysis == crate::analysis::Level::Ultra {
+        contracts = true;
+    }
+    if analysis == crate::analysis::Level::Deep {
+        warnings.deep = true;
+    }
     let verification = verify.then(|| {
         Box::new(crate::verification::kani::Request {
             ir,
@@ -339,6 +361,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         })
     });
     Ok(Action::Compile(Box::new(Options {
+        analysis,
         warnings,
         contracts,
         lean,

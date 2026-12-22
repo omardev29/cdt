@@ -19,6 +19,11 @@ use scratch::Scratch;
 
 pub fn compile(options: &Options) -> Result<(), String> {
     let mut loaded = packages::load(options)?;
+    if options.analysis == crate::analysis::Level::Ultra
+        && (loaded.foreign.native.is_some() || loaded.foreign.project.is_some())
+    {
+        return Err("-fanalyze-ultra cannot prove foreign dependencies. Isolate foreign calls or use -fanalyze".into());
+    }
     if loaded.library
         && options.mode == Mode::Build
         && options.verification.is_none()
@@ -62,7 +67,12 @@ pub fn compile(options: &Options) -> Result<(), String> {
         .map_err(|error| loaded.sources.render(&[error]))?;
     let mut program = semantics::check(loaded.program, &loaded.foreign, options.contracts)
         .map_err(|error| loaded.sources.render(&[error]))?;
-    let (errors, warnings) = crate::analysis::check(&program, &info, &options.warnings);
+    let (mut errors, mut warnings) = crate::analysis::check(&program, &info, &options.warnings);
+    if errors.is_empty() && options.analysis != crate::analysis::Level::Base {
+        let (more, notes) = crate::analysis::analyze(&program, options.analysis, &options.warnings);
+        errors.extend(more);
+        warnings.extend(notes);
+    }
     if !warnings.is_empty() {
         eprintln!("{}", loaded.sources.render(&warnings));
     }
