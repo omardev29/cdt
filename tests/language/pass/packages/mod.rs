@@ -312,7 +312,7 @@ fn builds_a_dependency_pinned_to_a_local_git_commit() {
         "{}",
         stderr(&output)
     );
-    let checked = case.cdt(&["--release", "--check", "--locked", "program.cdt"]);
+    let checked = case.cdt(&["--release", "--locked", "program.cdt"]);
     assert!(checked.status.success(), "{}", stderr(&checked));
 }
 

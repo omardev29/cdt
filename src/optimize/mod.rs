@@ -1,7 +1,5 @@
-mod diagnose;
 mod evaluate;
 
-pub(crate) use diagnose::overflow;
 mod expressions;
 mod liveness;
 

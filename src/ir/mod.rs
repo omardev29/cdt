@@ -23,6 +23,8 @@ pub enum RangeSearch {
 use crate::diagnostics::Position;
 
 pub struct Program {
+    /// Source reads replaced by literal values during type checking.
+    pub folded_reads: std::collections::HashSet<String>,
     pub result: Type,
     pub globals: Vec<Statement>,
     pub functions: Vec<Function>,

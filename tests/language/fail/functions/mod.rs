@@ -50,7 +50,7 @@ fn rejects_invalid_callable_signatures_arguments_and_matches() {
             "unreachable catch",
         ),
     ] {
-        let result = Case::new(&source).cdt(&["--script", "--check", "program.cdt"]);
+        let result = Case::new(&source).cdt(&["--script", "program.cdt"]);
         assert!(!result.status.success(), "{source}");
         assert!(
             stderr(&result).contains(expected),

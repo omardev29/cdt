@@ -15,13 +15,13 @@ fn rejects_stale_locks_before_export_and_keeps_multiple_profiles() {
     let missing = case.cdt(&["--locked", "-R", "-o", "missing", "program.cdt"]);
     assert!(!missing.status.success() && !case.path("missing").exists());
     for flags in [&[][..], &["--release"][..]] {
-        let mut args = vec!["--check", "program.cdt"];
+        let mut args = vec!["program.cdt"];
         args.extend_from_slice(flags);
         let result = case.cdt(&args);
         assert!(result.status.success(), "{}", stderr(&result));
     }
     for flags in [&[][..], &["--release"][..]] {
-        let mut args = vec!["--locked", "--check", "program.cdt"];
+        let mut args = vec!["--locked", "program.cdt"];
         args.extend_from_slice(flags);
         let result = case.cdt(&args);
         assert!(result.status.success(), "{}", stderr(&result));
@@ -47,7 +47,7 @@ fn refuses_internal_access_across_package_boundaries() {
     );
     write(&case, "vendor/dep/cdt.toml", "");
     write(&case, "vendor/dep/lib.cdt", "const hidden: int = 1\n");
-    let result = case.cdt(&["--check", "program.cdt"]);
+    let result = case.cdt(&["program.cdt"]);
     assert!(stderr(&result).contains("member 'hidden' is not visible"));
 }
 
@@ -56,7 +56,7 @@ fn reports_initialization_cycles_at_their_source() {
     let case = Case::new("import a\nfunc main() -> void:\n\tprintln(a.x)\n");
     write(&case, "a.cdt", "import b\nexport const x: int = b.y\n");
     write(&case, "b.cdt", "import a\nexport const y: int = a.x\n");
-    let result = case.cdt(&["--check", "program.cdt"]);
+    let result = case.cdt(&["program.cdt"]);
     let report = stderr(&result);
     assert!(report.contains("value initialization cycle"), "{report}");
     assert!(
@@ -69,9 +69,9 @@ fn reports_initialization_cycles_at_their_source() {
 fn checks_each_packages_edition_independently() {
     let case = Case::new("func main() -> void:\n\tprintln(1)\n");
     write(&case, "cdt.toml", "[package]\nstandard = 2040\n");
-    let default = case.cdt(&["--check", "program.cdt"]);
+    let default = case.cdt(&["program.cdt"]);
     assert!(stderr(&default).contains("unsupported standard 2040"));
-    let override_entry = case.cdt(&["-std=2027", "--check", "program.cdt"]);
+    let override_entry = case.cdt(&["-std=2027", "program.cdt"]);
     assert!(
         override_entry.status.success(),
         "{}",
@@ -83,7 +83,7 @@ fn checks_each_packages_edition_independently() {
         "[dependencies.cdelta.dep]\npath = 'vendor/dep'\n",
     );
     write(&case, "vendor/dep/cdt.toml", "[package]\nstandard = 2040\n");
-    let dependency = case.cdt(&["-std=2027", "--check", "program.cdt"]);
+    let dependency = case.cdt(&["-std=2027", "program.cdt"]);
     let report = stderr(&dependency);
     assert!(
         report.contains("vendor/dep/cdt.toml") && report.contains("unsupported standard 2040"),
@@ -99,7 +99,7 @@ fn points_to_the_imported_file_for_a_semantic_error() {
         "values.cdt",
         "export func bad() -> int:\n\treturn false\n",
     );
-    let result = case.cdt(&["--check", "program.cdt"]);
+    let result = case.cdt(&["program.cdt"]);
     let report = stderr(&result);
     assert!(
         report.contains("values.cdt:2:9: error: expected int"),
@@ -120,6 +120,6 @@ fn rejects_package_cycles_with_their_paths() {
         "vendor/dep/cdt.toml",
         "[dependencies.cdelta.root]\npath = '../..'\n",
     );
-    let result = case.cdt(&["--check", "program.cdt"]);
+    let result = case.cdt(&["program.cdt"]);
     assert!(stderr(&result).contains("package dependency cycle"));
 }

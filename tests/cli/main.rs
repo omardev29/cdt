@@ -27,7 +27,7 @@ fn reports_tool_version_and_usage_errors() {
 }
 
 #[test]
-fn checks_without_linking_and_accepts_explicit_native_target() {
+fn builds_by_default_and_accepts_explicit_native_target() {
     let case = Case::new("func main() -> void:\n\tprintln(12)\n");
     let target_env = if cfg!(target_env = "musl") {
         "musl"
@@ -36,10 +36,9 @@ fn checks_without_linking_and_accepts_explicit_native_target() {
     };
     let triple = format!("{}-unknown-linux-{target_env}", std::env::consts::ARCH);
     std::fs::write(case.path("cdt.toml"), "").unwrap();
-    let prepared = case.cdt(&["--check", "--target", &triple, "program.cdt"]);
+    let prepared = case.cdt(&["--target", &triple, "program.cdt"]);
     assert!(prepared.status.success(), "{}", stderr(&prepared));
     let checked = case.cdt(&[
-        "--check",
         "--target",
         &triple,
         "-std=2027",
@@ -48,7 +47,7 @@ fn checks_without_linking_and_accepts_explicit_native_target() {
         "program.cdt",
     ]);
     assert!(checked.status.success(), "{}", stderr(&checked));
-    assert!(!case.path("program").exists());
+    assert!(case.path("program").exists());
     let built = case.cdt(&["--target", &triple, "--release", "program.cdt"]);
     assert!(built.status.success(), "{}", stderr(&built));
     assert!(case.path("program").is_file());
@@ -126,7 +125,7 @@ fn rejects_missing_int_return_and_script_entry_conflict() {
 #[test]
 fn recovers_at_statement_boundaries_and_reports_multiple_errors() {
     let case = Case::new("var a: int =\nvar b = 4\nprintln(1)\n");
-    let output = case.cdt(&["--script", "--check", "program.cdt"]);
+    let output = case.cdt(&["--script", "program.cdt"]);
     let message = stderr(&output);
     assert_eq!(output.status.code(), Some(1));
     assert!(message.contains("program.cdt:1:"));
@@ -151,7 +150,7 @@ fn checks_directive_structure_and_conditions() {
         ),
     ] {
         let case = Case::new(source);
-        let output = case.cdt(&["--script", "--check", "program.cdt"]);
+        let output = case.cdt(&["--script", "program.cdt"]);
         assert_eq!(output.status.code(), Some(1), "{source}");
         assert!(stderr(&output).contains(expected), "{}", stderr(&output));
     }
@@ -174,7 +173,7 @@ fn diagnoses_wrong_macro_scope_or_argument_type() {
         ),
     ] {
         let case = Case::new(source);
-        let output = case.cdt(&["--script", "--check", "program.cdt"]);
+        let output = case.cdt(&["--script", "program.cdt"]);
         assert_eq!(output.status.code(), Some(1), "{source}");
         assert!(stderr(&output).contains(expected), "{}", stderr(&output));
     }
@@ -212,4 +211,5 @@ fn checks_numeric_types_and_constant_requirements_before_rust_emission() {
 
 mod diagnostics;
 
+mod analysis;
 mod native_app;

@@ -48,6 +48,7 @@ pub fn check(
             .map(|definition| (definition.name.as_str(), definition))
             .collect(),
         next_symbol: 0,
+        folded_reads: Default::default(),
         loops: 0,
         ended_bindings: HashMap::new(),
         functions: functions::register(&program.functions)?,
@@ -95,6 +96,7 @@ pub fn check(
     ownership::check(&mut functions, &globals, &mut body)?;
     classes.check_contracts(&program.functions, &functions)?;
     let program = ir::Program {
+        folded_reads: checker.folded_reads.take(),
         result: program.result,
         globals,
         functions,
@@ -103,7 +105,6 @@ pub fn check(
         body,
         cli_app: checker.cli_app,
     };
-    crate::optimize::overflow(&program)?;
     Ok(program)
 }
 
@@ -133,6 +134,7 @@ struct Checker<'a> {
     ended_bindings: HashMap<String, Position>,
     macros: HashMap<&'a str, &'a ast::Macro>,
     next_symbol: usize,
+    folded_reads: std::rc::Rc<std::cell::RefCell<std::collections::HashSet<String>>>,
     loops: usize,
     functions: functions::Overloads<'a>,
     enums: HashMap<usize, &'a ast::Enumeration>,

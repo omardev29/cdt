@@ -13,7 +13,7 @@ The optional directory defaults to the current directory. `--name NAME`
 sets the package identifier. An application starts with `src/main.cdt`;
 a library starts with an exported function in `src/lib.cdt`. Both declare
 their source root and standard in `cdt.toml`. Existing files are preserved.
-Use `cdt --check` in the library directory to check it as a module.
+Use `cdt` in the library directory to check it as a module.
 
 ## Install a dependency
 

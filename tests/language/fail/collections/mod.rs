@@ -74,11 +74,11 @@ fn invalid_index_and_absent_dictionary_key_are_fatal() {
     let n = Inputs::new("collection_fatal").next(5, 95);
     for (source, message) in [
         (
-            format!("auto arr = [2]\nprintln(arr[{n}])\n"),
+            format!("auto arr = [2]\nprintln(arr[random({n}, {n})])\n"),
             "index is out of bounds",
         ),
         (
-            format!("var d: Dictionary[int, int] = {{1: 2}}\nprintln(d[{n}])\n"),
+            format!("var d: Dictionary[int, int] = {{1: 2}}\nprintln(d[random({n}, {n})])\n"),
             "key does not exist",
         ),
     ] {
@@ -102,7 +102,7 @@ fn check(source: &str, message: &str) {
 
 #[test]
 fn compound_dictionary_assignment_checks_presence_before_rhs() {
-    let source = "func rhs() -> int:\n\tprintln(\"unexpected\")\n\treturn 1\nvar d: Dictionary[int, int] = {}\nd[1] += rhs()\n";
+    let source = "func rhs() -> int:\n\tprintln(\"unexpected\")\n\treturn 1\nvar d: Dictionary[int, int] = {}\nd[random(1, 1)] += rhs()\n";
     let run = Case::new(source).build_and_run(true);
     assert_eq!(run.status.code(), Some(1));
     assert!(run.stdout.is_empty());

@@ -65,17 +65,17 @@ fn nested_invariants_retain_lexical_identity_and_loop_targets() {
 fn invalid_annotations_and_unsupported_equivalence_fail_before_proof() {
     for (flags, source, message) in [
         (
-            vec!["--check"],
+            vec![],
             "func main() -> void:\n\t@invariant(true)\n\twhile false:\n\t\tbreak\n",
             "--contracts",
         ),
         (
-            vec!["--check", "--contracts"],
+            vec!["--contracts"],
             "func main() -> void:\n\t@invariant(random() == 0)\n\twhile false:\n\t\tbreak\n",
             "pure",
         ),
         (
-            vec!["--check", "--contracts"],
+            vec!["--contracts"],
             "func main() -> void:\n\t@invariant(true)\n\treturn\n",
             "immediately",
         ),
@@ -90,7 +90,7 @@ fn invalid_annotations_and_unsupported_equivalence_fail_before_proof() {
             "unambiguous",
         ),
         (
-            vec!["--contracts", "--check"],
+            vec!["--contracts"],
             "class Item:\n\tvar value: int = 1:\n\t\tget:\n\t\t\treturn value\n@requires(item.value > 0)\nfunc read(item: Item) -> void:\n\treturn\nfunc main() -> void:\n\treturn\n",
             "plain classes",
         ),
@@ -181,7 +181,7 @@ fn overloaded_class_equality_is_not_a_pure_field_read() {
         let case = Case::new(&format!(
             "class Point:\n\tvar x: int = 0\n\tfunc equals(other: Point) -> bool:\n\t\tprintln(x)\n\t\treturn x == other.x\n{contract}\nfunc compare(a: Point, b: Point) -> void:\n\treturn\nfunc main() -> void:\n\treturn\n"
         ));
-        let output = case.cdt(&["--contracts", "--check", "program.cdt"]);
+        let output = case.cdt(&["--contracts", "program.cdt"]);
         assert!(!output.status.success());
         assert!(
             stderr(&output).contains("pure contract"),

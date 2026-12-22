@@ -29,7 +29,7 @@ cdt --release examples/hello.cdt -o hello
 ./hello
 ```
 
-Check a file without linking with `--check`. Use `--script` for top-level statements. To inspect or separately build a Rust export, run the following.
+Every build and Rust export runs [static safety analysis](docs/static-analysis.md) before optimization. Use `cdt -Wall app.cdt` for logic warnings or `cdt -Wall -Wextra -Werror app.cdt` for stricter CI checks. Use `--script` for top-level statements. To inspect or separately build a Rust export, run the following.
 
 ```sh
 cdt -R -verbose-rust examples/hello.cdt -o hello-rust
@@ -99,7 +99,7 @@ cdt --release
 
 `cdt vendor omardev29/extended_math` is the alternative installation mode
 for a fresh dependency. Use `cdt create --lib my_library` to scaffold a
-library and `cdt --check` to check its public module. See the [native package
+library and `cdt` to check its public module. See the [native package
 guide](docs/native-packages.md) for aliases, pins, and offline builds.
 
 ## Ownership

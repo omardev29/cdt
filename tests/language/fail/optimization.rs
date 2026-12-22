@@ -8,7 +8,7 @@ fn optimization_preserves_fatal_faults_after_observable_output() {
         ("step / zero", "invalid integer division"),
     ] {
         let case = Case::new(&format!(
-            "auto step = {n}\nauto zero = 0\nprintln(step)\nfor i: int in 0..2:\n\tauto unused = {operation}\nprintln(0)\n"
+            "auto step = random({n}, {n})\nauto zero = random(0, 0)\nprintln(step)\nfor i: int in 0..2:\n\tauto unused = {operation}\nprintln(0)\n"
         ));
         let plain = case.build_and_run_at(true, "-O0");
         let optimized = case.build_and_run_at(true, "-O2");

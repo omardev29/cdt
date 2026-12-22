@@ -8,7 +8,10 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     -o PATH              Set the executable or exported project path\n\
     -R                   Emit a standalone Rust project\n\
     -verbose-rust        Include source locations with -R\n\
-    --check              Check source and generated Rust without linking\n\
+    -Wall -Wextra        Enable logic warnings and additional checks\n\
+    -Werror -w           Promote warnings to errors or silence warnings\n\
+    -W[no-]NAME          Enable or disable a warning category\n\
+    -W[no-]error=NAME    Set severity for one category\n\
     -std=2027            Select the C∆ 2027 draft\n\
     --target TRIPLE      Select this compiler's native Linux target\n\
     --locked             Require a matching package lockfile\n\
@@ -28,14 +31,13 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
 pub enum Action {
     Help,
     Version,
-    Compile(Options),
+    Compile(Box<Options>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Build,
     Emit,
-    Check,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,6 +62,7 @@ impl Runtime {
 }
 
 pub struct Options {
+    pub warnings: crate::analysis::Warnings,
     pub contracts: bool,
     pub lean: Option<crate::verification::Lean>,
     pub verification: Option<Box<crate::verification::kani::Request>>,
@@ -81,6 +84,7 @@ pub struct Options {
 impl Options {
     pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
         Self {
+            warnings: Default::default(),
             contracts: false,
             lean: None,
             verification: None,
@@ -90,7 +94,7 @@ impl Options {
             edition: None,
             input,
             output: None,
-            mode: Mode::Check,
+            mode: Mode::Build,
             script: false,
             release,
             verbose: false,
@@ -103,6 +107,7 @@ impl Options {
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String> {
     let mut args = args.into_iter();
+    let mut warnings = crate::analysis::Warnings::default();
     let mut input = None;
     let mut output = None;
     let mut mode = Mode::Build;
@@ -200,8 +205,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             }
             (true, Some("--locked")) => locked = true,
             (true, Some("-std=2027")) => edition = Some(2027),
-            (true, Some("-R")) => mode = set_mode(mode, Mode::Emit)?,
-            (true, Some("--check")) => mode = set_mode(mode, Mode::Check)?,
+            (true, Some("-R")) => mode = Mode::Emit,
+            (true, Some(w)) if w == "-w" || w.starts_with("-W") => warnings.parse(w)?,
             (true, Some("--cfg")) => {
                 let raw = args
                     .next()
@@ -272,9 +277,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     if verbose && mode != Mode::Emit {
         return Err("'-verbose-rust' requires '-R'".into());
     }
-    if output.is_some() && mode == Mode::Check {
-        return Err("'-o' cannot be used with '--check'".into());
-    }
     let runtime = runtime.unwrap_or(Runtime::Hosted);
     if runtime.minimal()
         && !cfg!(all(
@@ -336,7 +338,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             unwind,
         })
     });
-    Ok(Action::Compile(Options {
+    Ok(Action::Compile(Box::new(Options {
+        warnings,
         contracts,
         lean,
         verification,
@@ -356,15 +359,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         optimization: optimization.unwrap_or(if release { "3" } else { "0" }),
         target,
         flags: configured,
-    }))
-}
-
-fn set_mode(current: Mode, requested: Mode) -> Result<Mode, String> {
-    if current == Mode::Build || current == requested {
-        Ok(requested)
-    } else {
-        Err("'-R' and '--check' cannot be combined".into())
-    }
+    })))
 }
 
 pub fn native_linux_target() -> String {

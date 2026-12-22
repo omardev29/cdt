@@ -55,7 +55,7 @@ fn underlines_names_and_suggests_visible_corrections() {
             "step",
         ),
     ] {
-        let mut args = vec!["--check", "program.cdt"];
+        let mut args = vec!["program.cdt"];
         if script {
             args.push("--script");
         }
@@ -73,11 +73,8 @@ fn underlines_names_and_suggests_visible_corrections() {
 
 #[test]
 fn explains_an_ended_scope_and_points_to_its_declaration() {
-    let result = Case::new("if true:\n\tauto score = 7\nprintln(score)\n").cdt(&[
-        "--check",
-        "--script",
-        "program.cdt",
-    ]);
+    let result =
+        Case::new("if true:\n\tauto score = 7\nprintln(score)\n").cdt(&["--script", "program.cdt"]);
     let report = stderr(&result);
     assert!(!result.status.success());
     assert!(
@@ -93,7 +90,7 @@ fn limits_reports_and_omits_ambiguous_suggestions() {
     let mut inputs = Inputs::new("diagnostic_limit");
     let count = inputs.next(8, 20);
     let source = "pritnln(1)\n".repeat(count as usize);
-    let result = Case::new(&source).cdt(&["--check", "--script", "program.cdt"]);
+    let result = Case::new(&source).cdt(&["--script", "program.cdt"]);
     let report = stderr(&result);
     assert_eq!(report.matches(": error:").count(), 5, "{report}");
     assert!(
@@ -101,11 +98,8 @@ fn limits_reports_and_omits_ambiguous_suggestions() {
         "{report}"
     );
 
-    let result = Case::new("auto cast = 0; auto most = 0\nprintln(cost)\n").cdt(&[
-        "--check",
-        "--script",
-        "program.cdt",
-    ]);
+    let result = Case::new("auto cast = 0; auto most = 0\nprintln(cost)\n")
+        .cdt(&["--script", "program.cdt"]);
     let report = stderr(&result);
     assert!(report.contains("unknown binding 'cost'"), "{report}");
     assert!(!report.contains("did you mean"), "{report}");
@@ -114,7 +108,7 @@ fn limits_reports_and_omits_ambiguous_suggestions() {
 #[test]
 fn skips_a_broken_headers_body_and_reports_the_next_independent_error() {
     let source = "for i range(5):\n\tbroken_inside()\n\tif true:\n\t\talso_broken()\npritnln(1)\n";
-    let result = Case::new(source).cdt(&["--check", "--script", "program.cdt"]);
+    let result = Case::new(source).cdt(&["--script", "program.cdt"]);
     let report = stderr(&result);
     assert!(!result.status.success());
     assert_eq!(report.matches(": error:").count(), 2, "{report}");
@@ -126,7 +120,7 @@ fn skips_a_broken_headers_body_and_reports_the_next_independent_error() {
 #[test]
 fn points_into_a_macro_body_and_keeps_the_call_site_and_hint() {
     let source = "#define SERIES(n) = rnage(0, n, 2)\nauto s = SERIES(7)\n";
-    let result = Case::new(source).cdt(&["--check", "--script", "program.cdt"]);
+    let result = Case::new(source).cdt(&["--script", "program.cdt"]);
     let report = stderr(&result);
     assert!(!result.status.success());
     assert!(report.contains("program.cdt:1:21: error:"), "{report}");
@@ -141,7 +135,7 @@ fn points_into_a_macro_body_and_keeps_the_call_site_and_hint() {
 fn explains_that_auto_is_local_in_executable_source() {
     for prefix in ["", "inline "] {
         let source = format!("{prefix}auto tally = 1\nfunc main() -> void:\n\tprintln(tally)\n");
-        let result = Case::new(&source).cdt(&["--check", "program.cdt"]);
+        let result = Case::new(&source).cdt(&["program.cdt"]);
         assert!(!result.status.success());
         assert!(stderr(&result).contains("'auto' declares local variables"));
     }

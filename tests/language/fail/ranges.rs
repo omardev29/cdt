@@ -37,7 +37,7 @@ fn rejects_invalid_range_and_auto_types_while_checking() {
         (format!("println({n} in 0)\n"), "expected Range"),
         (format!("println(range({n})[false])\n"), "expected int"),
     ] {
-        let result = Case::new(&source).cdt(&["--check", "--script", "program.cdt"]);
+        let result = Case::new(&source).cdt(&["--script", "program.cdt"]);
         assert!(!result.status.success(), "{source}");
         assert!(
             stderr(&result).contains(message),
@@ -53,23 +53,25 @@ fn traps_invalid_range_operations_at_runtime() {
     let n = inputs.next(2, 40);
     for (source, message) in [
         (
-            format!("auto step = 0\nauto sequence = range(0, {n}, step)\n"),
+            format!("auto step = random(0, 0)\nauto sequence = range(0, {n}, step)\n"),
             "step cannot be zero",
         ),
         (
-            format!("println(range({n})[-{}])\n", n + 1),
+            format!("println(range(random({n}, {n}))[-{}])\n", n + 1),
             "range index is out of bounds",
         ),
         (
-            format!("println(range({n}).index({n}))\n"),
+            format!("println(range(random({n}, {n})).index({n}))\n"),
             "value is not in the range",
         ),
         (
-            "println(len(range(-9223372036854775808, 9223372036854775807)))\n".into(),
+            "println(len(range(-9223372036854775808, 9223372036854775807 - random(0, 0))))\n"
+                .into(),
             "range length does not fit in int",
         ),
         (
-            "println(range(-9223372036854775808, 9223372036854775807).index(0))\n".into(),
+            "println(range(-9223372036854775808, 9223372036854775807 - random(0, 0)).index(0))\n"
+                .into(),
             "range index does not fit in int",
         ),
     ] {

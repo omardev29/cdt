@@ -148,7 +148,7 @@ fn minimal_profiles_reject_standard_imports_even_in_dependencies() {
     let case = Case::new("import helper\nfunc main() -> void:\n\tprintln(\"hello\")\n");
     std::fs::write(case.path("helper.cdt"), "import std.math\n").unwrap();
     for profile in ["libc", "bare"] {
-        let check = case.cdt(&[&format!("--runtime={profile}"), "--check", "program.cdt"]);
+        let check = case.cdt(&[&format!("--runtime={profile}"), "program.cdt"]);
         assert!(!check.status.success());
         assert!(
             stderr(&check).contains("supports the prelude only"),

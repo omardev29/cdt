@@ -432,8 +432,12 @@ fn validate_install(
             resolver.module(index, input, false)?;
             let program = link::combine(std::mem::take(&mut resolver.modules))
                 .map_err(|error| resolver.sources.render(&[error]))?;
-            crate::semantics::check(program, &resolver.foreign, false)
+            let typed = crate::semantics::check(program, &resolver.foreign, false)
                 .map_err(|error| resolver.sources.render(&[error]))?;
+            let (errors, _) = crate::analysis::check(&typed, &[], &Default::default());
+            if !errors.is_empty() {
+                return Err(resolver.sources.render(&errors));
+            }
         }
         lock::record(lockfile, &resolver.packages, &options)?;
     }

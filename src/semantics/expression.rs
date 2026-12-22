@@ -100,6 +100,7 @@ impl Checker<'_> {
                 }
                 let binding = self.binding(name, position)?;
                 let kind = if let Some(constant) = binding.constant {
+                    self.folded_reads.borrow_mut().insert(binding.symbol);
                     Kind::Literal(constant)
                 } else if binding.global {
                     Kind::Global(binding.symbol)
@@ -500,7 +501,13 @@ impl Checker<'_> {
             Type::Bool => Ok(value),
             Type::Number(number) => {
                 let zero = integer_literal(position, 0, number)?;
-                Ok(binary(position, Type::Bool, Operator::Greater, value, zero))
+                Ok(binary(
+                    position,
+                    Type::Bool,
+                    Operator::NotEqual,
+                    value,
+                    zero,
+                ))
             }
             Type::Str | Type::String | Type::Array(_) | Type::Fixed(..) => {
                 if let Kind::Literal(Literal::Text(text)) = &value.kind {

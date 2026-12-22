@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     backend::rust::{Emission, SourceMap},
-    cli::{Mode, Options, Runtime},
+    cli::{Options, Runtime},
     stdlib,
 };
 
@@ -108,7 +108,12 @@ pub fn write(
     Ok(())
 }
 
-pub fn run_cargo(root: &Path, options: &Options, source_map: &SourceMap) -> Result<(), String> {
+pub fn run_cargo(
+    library: bool,
+    root: &Path,
+    options: &Options,
+    source_map: &SourceMap,
+) -> Result<(), String> {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let root = root
         .canonicalize()
@@ -116,11 +121,7 @@ pub fn run_cargo(root: &Path, options: &Options, source_map: &SourceMap) -> Resu
     let mut command = Command::new(cargo);
     command
         .current_dir(&root)
-        .arg(if options.mode == Mode::Check {
-            "check"
-        } else {
-            "build"
-        })
+        .arg(if library { "check" } else { "build" })
         .arg("--frozen")
         .arg("--quiet")
         .arg("--target-dir")

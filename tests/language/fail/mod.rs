@@ -4,7 +4,7 @@ fn traps_checked_overflow_in_release() {
     let mut inputs = Inputs::new("overflow");
     let increment = inputs.next(1, 10_000);
     let case = Case::new(&format!(
-        "func overflow(step: int) -> int:\n\treturn 9223372036854775807 + step\nprintln(overflow({increment}))\n"
+        "func overflow(step: int) -> int:\n\treturn 9223372036854775807 + step\nprintln(overflow(random({increment}, {increment})))\n"
     ));
     let output = case.build_and_run(true);
     assert_eq!(output.status.code(), Some(1));
@@ -17,7 +17,7 @@ fn traps_a_runtime_zero_divisor_without_losing_previous_output() {
     let mut inputs = Inputs::new("runtime_divisor");
     let value = inputs.next(1, 200);
     let case = Case::new(&format!(
-        "var divisor: int = 0\nprintln({value})\nprintln({value} / divisor)\n"
+        "var divisor: int = random(0, 0)\nprintln({value})\nprintln({value} / divisor)\n"
     ));
     let result = case.build_and_run(true);
     assert_eq!(result.status.code(), Some(1));
@@ -52,18 +52,18 @@ fn keeps_shift_width_and_power_checks_in_release() {
     for (source, message) in [
         (
             format!(
-                "var count: int = {}\nvar n: u8 = 2\nprintln(n << count)\n",
+                "var count: int = {} + random(0, 0)\nvar n: u8 = 2\nprintln(n << count)\n",
                 8 + offset
             ),
             "shift distance",
         ),
         (
-            format!("var power: int = -{offset}\nprintln(2 ** power)\n"),
+            format!("var power: int = -{offset} + random(0, 0)\nprintln(2 ** power)\n"),
             "invalid power exponent",
         ),
         (
             format!(
-                "func cube(base: i8) -> i8:\n\treturn base ** 3\nprintln(cube({}))\n",
+                "func cube(base: i8) -> i8:\n\treturn base ** 3\nprintln(cube(convert({} + random(0, 0), i8)?))\n",
                 6 + offset % 20
             ),
             "integer overflow",

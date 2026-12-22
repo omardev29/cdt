@@ -28,8 +28,13 @@ pub fn render_with<'a>(
     if seen.len() > LIMIT {
         write!(
             output,
-            "\n  = note: {} more errors. Fix these first and run cdt again.",
-            seen.len() - LIMIT
+            "\n  = note: {} more {}",
+            seen.len() - LIMIT,
+            if errors[0].warning.is_some() {
+                "warnings."
+            } else {
+                "errors. Fix these first and run cdt again."
+            }
         )
         .unwrap();
     }
@@ -40,6 +45,7 @@ pub fn render_with<'a>(
 pub struct Diagnostic {
     pub position: Position,
     pub message: String,
+    warning: Option<&'static str>,
     help: Option<String>,
     notes: Vec<(Position, String)>,
 }
@@ -49,9 +55,15 @@ impl Diagnostic {
         Self {
             position,
             message: message.into(),
+            warning: None,
             help: None,
             notes: Vec::new(),
         }
+    }
+
+    pub fn warning(mut self, category: &'static str) -> Self {
+        self.warning = Some(category);
+        self
     }
 
     pub fn suggest<'a>(
@@ -80,9 +92,12 @@ impl Diagnostic {
         let (offset, path, source) = origin(self.position);
         let line = self.position.line - offset;
         let mut output = format!(
-            "{}:{line}:{}: error: {}",
+            "{}:{line}:{}: {} {}",
             path.display(),
             self.position.column,
+            self.warning
+                .map(|kind| format!("warning[{kind}]"))
+                .unwrap_or_else(|| "error:".to_owned()),
             self.message
         );
         if let Some(line) = source.lines().nth(line - 1) {

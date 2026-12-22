@@ -59,13 +59,12 @@ func main() -> void:
 ```
 
 ```sh
-cdt --contracts --check app.cdt
 cdt --contracts app.cdt -o app && ./app
 cdt --contracts --verify=kani app.cdt > report.json
 cdt --export-lean app.cdt -o Model.lean && lean Model.lean
 ```
 
-The first command checks source validity. The second prints `7`. Kani
+The first command checks and builds the application, then prints `7`. Kani
 checks all 101 permitted values symbolically and reports `verified`.
 Lean exits successfully after proving strict increase and range safety.
 Neither property distinguishes adding one from adding two. To specify
@@ -220,7 +219,7 @@ inductive proof for arbitrary trip counts nor a termination proof.
 ### What cdt generates
 
 Except for `--verify-opt`, the verifier uses a temporary hosted Cargo project at `-O0`. Use a
-separate invocation for `-R`, `--check`, release builds, executable
+separate invocation for `-R`, release builds, executable
 output or Lean export. The minimal libc and bare runtimes are outside
 this profile. In a discarded `print` or `println` statement the verifier evaluates
 the argument, preserving calls and checks, and omits formatting and OS

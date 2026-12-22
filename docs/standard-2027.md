@@ -129,7 +129,7 @@ Exponentiation associates to the right, and the conditional associates to the ri
 | Operand type | True when |
 | --- | --- |
 | `bool` | The value is `true`. |
-| Integer or float | The value is strictly greater than zero. NaN, negative values, and either signed zero are false. |
+| Integer or float | Compare once with zero using `!=`. Positive and negative nonzero numbers, infinities and NaN are true. Both signed zeros are false. |
 | `str` or `String` | The string is nonempty. |
 | `Array[T]` or a fixed array | The array contains at least one element. |
 
@@ -145,12 +145,7 @@ Ordinary numeric operands have the same type. A typed float operand can contextu
 
 Integer arithmetic is checked in every profile. Explicit modular operations such as `wrapping_add` and `wrapping_mul` wrap at the operand width. Checked library operations such as `checked_add` and `checked_div` return a result. Division truncates toward zero and a nonzero remainder has the dividend's sign. Directly negating the numeric literal for the minimum signed integer permits that minimum, for example `-9223372036854775808` for `int`. The corresponding positive literal is out of range. Negating a variable holding that minimum overflows.
 
-cdt diagnoses a provable integer overflow during source checking, independently
-of optimization level. The initial checker propagates known scalar values on
-straight-line and statically selected paths. It stops drawing conclusions
-when execution depends on an unmodeled effect or control-flow edge. Other
-operations retain their runtime checks. A checked operation returning a
-`Result` retains that result rather than becoming a compile-time error.
+cdt runs [static safety analysis](static-analysis.md) on typed IR before optimization. It rejects proven fatal operations on unconditional paths, including checked integer overflow, invalid shifts, invalid range steps and invalid direct indexing. It propagates values, narrows intervals along branches and analyzes bounded loops and direct calls. Failures on conditional paths can produce warnings. Unknown facts preserve runtime checks. Operations returning a recoverable `Result` keep their normal semantics. Optimization levels do not change these rules.
 
 The minimum signed value divided by `-1` overflows. Its remainder by `-1` is zero, including on a backend where the native remainder operator would fail. Integer division and remainder by zero are invalid. When the semantic rules establish a zero divisor and that the operation must be evaluated, cdt diagnoses the source. When this depends on execution, evaluation retains a fatal check. A semantically short-circuited operand does not trigger the diagnostic. Optimization levels do not change those rules.
 
@@ -683,7 +678,9 @@ This section specifies the planned cdt interface. The compilation host tested in
 | `-O3` | Favor execution speed with a larger evaluation budget and Rust optimization. |
 | `-Os`, `-Oz` | Favor size using the corresponding Rust optimization modes. |
 | `--release` | Select the release profile and default to `-O3`. An explicit optimization option overrides that default. |
-| `--check` | Check C∆ and run backend type checking without linking. |
+| `-Wall`, `-Wextra` | Enable logic warnings and additional risk diagnostics. |
+| `-Werror`, `-w` | Promote enabled warnings or suppress ordinary warnings. |
+| `-Wname`, `-Wno-name`, `-Werror=name`, `-Wno-error=name` | Configure one [warning category](static-analysis.md). |
 | `--locked` | Require the selected resolution to already be represented by the appropriate lockfiles. |
 | `-R` | Emit a buildable Rust project with manifest, sources, adapters, and source map, then stop. |
 | `-verbose-rust` | With `-R`, include source locations with the corresponding original source lines, lowering decisions, inferred shared storage, and meaningful simplifications. |

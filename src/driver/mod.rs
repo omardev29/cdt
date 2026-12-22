@@ -23,11 +23,9 @@ pub fn compile(options: &Options) -> Result<(), String> {
         && options.mode == Mode::Build
         && options.verification.is_none()
         && options.lean.is_none()
+        && options.output.is_some()
     {
-        return Err(
-            "a library has no executable entry; use cdt --check or import it from an application"
-                .into(),
-        );
+        return Err("a library has no executable output; run cdt without -o to validate it".into());
     }
     use crate::verification::{self, Lean};
     let domains = options
@@ -50,10 +48,27 @@ pub fn compile(options: &Options) -> Result<(), String> {
     } else {
         vec![]
     };
+    let info = if options.warnings.active() {
+        loaded
+            .program
+            .functions
+            .iter()
+            .map(crate::analysis::SourceFunction::from)
+            .collect::<Vec<_>>()
+    } else {
+        vec![]
+    };
     let contracts = crate::verification::contracts::prepare(&mut loaded.program, options.contracts)
         .map_err(|error| loaded.sources.render(&[error]))?;
     let mut program = semantics::check(loaded.program, &loaded.foreign, options.contracts)
         .map_err(|error| loaded.sources.render(&[error]))?;
+    let (errors, warnings) = crate::analysis::check(&program, &info, &options.warnings);
+    if !warnings.is_empty() {
+        eprintln!("{}", loaded.sources.render(&warnings));
+    }
+    if !errors.is_empty() {
+        return Err(loaded.sources.render(&errors));
+    }
     let proof_rust = |program: &crate::ir::Program| {
         rust::emit(
             program,
@@ -184,12 +199,12 @@ pub fn compile(options: &Options) -> Result<(), String> {
             harness.text_inputs,
         );
     }
-    project::run_cargo(workspace.path(), options, &rust.source_map)?;
+    project::run_cargo(loaded.library, workspace.path(), options, &rust.source_map)?;
     if let Some(lock) = loaded.lock {
         lock.write()?;
     }
 
-    if options.mode == Mode::Build {
+    if !loaded.library && options.mode == Mode::Build {
         let output = options
             .output
             .clone()

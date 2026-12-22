@@ -122,7 +122,7 @@ fn rejects_borrowed_thread_arguments_and_async_calls_without_a_runtime_boundary(
             "expected a call to an async function",
         ),
     ] {
-        let check = Case::new(source).cdt(&["--script", "--check", "program.cdt"]);
+        let check = Case::new(source).cdt(&["--script", "program.cdt"]);
         assert!(!check.status.success(), "{source}");
         assert!(
             stderr(&check).contains(message),

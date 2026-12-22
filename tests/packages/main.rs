@@ -78,7 +78,7 @@ fn creates_distinct_application_and_library_templates_without_overwriting() {
     let lib = case.path("fixture_lib");
     success(cdt(&case.path(""), &["create", "--lib", "fixture_lib"]));
     assert!(lib.join("src/lib.cdt").is_file());
-    success(cdt(&lib, &["--check"]));
+    success(cdt(&lib, &[]));
     let before = fs::read(lib.join("cdt.toml")).unwrap();
     let repeated = cdt(&case.path(""), &["create", "--lib", "fixture_lib"]);
     assert!(!repeated.status.success());
@@ -202,7 +202,7 @@ fn failed_install_leaves_manifest_lock_and_vendor_unchanged() {
     )
     .unwrap();
     repository(&upstream);
-    success(cdt(&root, &["--check"]));
+    success(cdt(&root, &[]));
     let manifest = fs::read(root.join("cdt.toml")).unwrap();
     let lock = fs::read(root.join("cdt.lock")).unwrap();
     let rejected = cdt(&root, &["vendor", "../broken"]);

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod analysis;
 mod backend;
 mod cli;
 mod config;

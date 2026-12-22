@@ -30,7 +30,7 @@ fn report(case: &Case, arguments: &[&str], expected: &str) -> Value {
 #[test]
 fn contracts_require_an_explicit_extension_flag_and_pure_predicates() {
     let case = Case::new(CONTRACT);
-    let output = case.cdt(&["--check", "program.cdt"]);
+    let output = case.cdt(&["program.cdt"]);
     assert!(!output.status.success());
     assert!(
         stderr(&output).contains("--contracts"),
@@ -42,7 +42,7 @@ fn contracts_require_an_explicit_extension_flag_and_pure_predicates() {
         CONTRACT.replace("x >= 0 and x <= 100", "random() == 0"),
     )
     .unwrap();
-    let output = case.cdt(&["--contracts", "--check", "program.cdt"]);
+    let output = case.cdt(&["--contracts", "program.cdt"]);
     assert!(!output.status.success());
     assert!(
         stderr(&output).contains("pure operations"),
@@ -79,7 +79,7 @@ fn nested_functions_are_not_visible_after_leaving_their_block() {
     let case = Case::new(
         "func main() -> void:\n\tif true:\n\t\tfunc private_call() -> int:\n\t\t\treturn 1\n\tprintln(private_call())\n",
     );
-    let output = case.cdt(&["--check", "program.cdt"]);
+    let output = case.cdt(&["program.cdt"]);
     assert!(!output.status.success());
     assert!(
         stderr(&output).contains("private_call"),
@@ -94,7 +94,7 @@ fn static_classes_have_no_constructor_and_private_fields_do_not_escape() {
         let case = Case::new(&format!(
             "static class Singleton:\n\tprivate:\n\tvar hidden: int = 1\nfunc main() -> void:\n\t{expression}\n"
         ));
-        let output = case.cdt(&["--check", "program.cdt"]);
+        let output = case.cdt(&["program.cdt"]);
         assert!(!output.status.success());
         assert!(
             stderr(&output).contains("not visible"),

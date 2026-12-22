@@ -113,7 +113,7 @@ fn vendored_memchr_uses_plain_cargo_add_and_a_borrowed_array() {
             .unwrap(),
     );
     stdout(&case, &format!("{position}\n"));
-    let rejected = case.cdt(&["--check", "--deny-unsafe"]);
+    let rejected = case.cdt(&["--deny-unsafe"]);
     assert!(!rejected.status.success());
     assert!(
         stderr(&rejected).contains("unsafe"),
@@ -137,7 +137,7 @@ fn generic_and_unsafe_rust_calls_explain_the_unsupported_signature() {
         "pub fn generic<T>(x: T) -> T { x }\npub unsafe fn unchecked() -> i32 { 3 }\n",
     );
     success(case.cdt(&["add", "--rust", "--path", "kit"]));
-    let rejected = case.cdt(&["--check"]);
+    let rejected = case.cdt(&[]);
     assert!(!rejected.status.success());
     assert!(
         stderr(&rejected).contains("generic") && stderr(&rejected).contains("adapter"),
@@ -149,7 +149,7 @@ fn generic_and_unsafe_rust_calls_explain_the_unsupported_signature() {
         "program.cdt",
         "import rust.kit.unchecked\nfunc main() -> void:\n\tprintln(unchecked())\n",
     );
-    let rejected = case.cdt(&["--check"]);
+    let rejected = case.cdt(&[]);
     assert!(!rejected.status.success());
     assert!(
         stderr(&rejected).contains("unsafe") && stderr(&rejected).contains("adapter"),
@@ -185,7 +185,7 @@ fn strict_rust_policy_checks_transitive_crates_without_a_direct_import() {
     );
     success(case.cdt(&["add", "--rust", "--path", "kit"]));
     stdout(&case, "1\n");
-    let rejected = case.cdt(&["--check", "--deny-unsafe"]);
+    let rejected = case.cdt(&["--deny-unsafe"]);
     assert!(!rejected.status.success());
     assert!(
         stderr(&rejected).contains("unsafe") && stderr(&rejected).contains("leaf"),
@@ -193,7 +193,7 @@ fn strict_rust_policy_checks_transitive_crates_without_a_direct_import() {
         stderr(&rejected)
     );
     write(&case, "program.cdt", "func main() -> void:\n\tprintln(1)\n");
-    let rejected = case.cdt(&["--check", "--deny-unsafe"]);
+    let rejected = case.cdt(&["--deny-unsafe"]);
     assert!(!rejected.status.success());
     assert!(stderr(&rejected).contains("leaf"), "{}", stderr(&rejected));
 }
@@ -224,7 +224,7 @@ fn gcc_headers_link_scalars_and_checked_call_scoped_byte_buffers() {
     let output = success(case.cdt(&["-R", "-o", "emitted"]));
     assert!(stderr(&output).contains("unsafe C ABI"));
     success(support::cargo_project(&case.path("emitted")));
-    let rejected = case.cdt(&["--check", "--deny-unsafe"]);
+    let rejected = case.cdt(&["--deny-unsafe"]);
     assert!(!rejected.status.success());
     assert!(stderr(&rejected).contains("--deny-unsafe rejects C imports"));
 }
@@ -259,7 +259,7 @@ fn unannotated_pointer_and_callback_require_an_explicit_bridge() {
         "native.h",
         "int measure(const char *text);\nint with_callback(int (*callback)(int));\n",
     );
-    let rejected = case.cdt(&["--check"]);
+    let rejected = case.cdt(&[]);
     assert!(!rejected.status.success());
     assert!(
         stderr(&rejected).contains("contract or adapter"),
@@ -271,7 +271,7 @@ fn unannotated_pointer_and_callback_require_an_explicit_bridge() {
         "program.cdt",
         "import c.native.with_callback\nfunc main() -> void:\n\tprintln(with_callback(1))\n",
     );
-    let rejected = case.cdt(&["--check"]);
+    let rejected = case.cdt(&[]);
     assert!(!rejected.status.success());
     assert!(
         stderr(&rejected).contains("callback") && stderr(&rejected).contains("adapter"),
@@ -361,7 +361,7 @@ fn strict_rust_policy_checks_the_compilers_expanded_sources() {
     );
     success(case.cdt(&["add", "--rust", "--path", "kit"]));
     stdout(&case, "9\n");
-    let rejected = case.cdt(&["--check", "--deny-unsafe"]);
+    let rejected = case.cdt(&["--deny-unsafe"]);
     assert!(!rejected.status.success());
     assert!(
         stderr(&rejected).contains("expanded") && stderr(&rejected).contains("unsafe"),

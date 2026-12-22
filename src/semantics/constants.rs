@@ -144,7 +144,7 @@ impl<'a> Evaluator<'a> {
     }
 }
 
-fn cast(value: Literal, target: Number) -> Option<Literal> {
+pub(crate) fn cast(value: Literal, target: Number) -> Option<Literal> {
     match value {
         Literal::Integer(value) if target.holds(value) => {
             if target.floating() {
@@ -180,7 +180,7 @@ fn wrap(value: i128, number: Number) -> i128 {
     }
 }
 
-fn evaluate_binary(
+pub(crate) fn evaluate_binary(
     number: Option<Number>,
     operator: Operator,
     lhs: Literal,

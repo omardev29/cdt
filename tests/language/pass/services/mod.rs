@@ -23,7 +23,7 @@ fn uses_typed_truthiness_and_preserves_short_circuiting() {
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             format!(
-                "evaluated\npositive\ntrue\n{n}\nfalse\ntrue\ntrue\n1\ntrue\nsaved\ntrue\ntrue\ntrue\nfalse\n"
+                "negative\ntrue\n{n}\nevaluated\ntrue\ntrue\ntrue\n1\ntrue\nsaved\ntrue\nfalse\ntrue\nfalse\n"
             )
         );
     }
@@ -120,4 +120,17 @@ fn coroutines_suspend_and_return_through_a_synchronous_entry_point() {
     let run = case.build_and_run(false);
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(run.stdout, format!("{}\n", n + 2).as_bytes());
+}
+
+#[test]
+fn negative_numbers_continue_until_zero_and_short_circuit() {
+    let n = Inputs::new("negative_truth").next(2, 20);
+    let case = Case::new(&format!(
+        "func probe() -> bool:\n\tprintln(\"unexpected\")\n\treturn false\nfunc main() -> void:\n\tauto x = -{n}\n\twhile x:\n\t\tx += 1\n\tprintln(x)\n\tprintln(-{n} or probe())\n\tprintln(1 if -{n}.25 else 2)\n\tprintln(not -{n}.0)\n\tprintln(not 0)\n\tprintln(not -0.0)\n"
+    ));
+    for opt in ["-O0", "-O3"] {
+        let out = case.build_and_run_at(false, opt);
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(out.stdout, b"0\ntrue\n1\nfalse\ntrue\ntrue\n");
+    }
 }
