@@ -4,8 +4,8 @@ use crate::ir::{Expression, ExpressionKind as E, Statement, StatementKind as S};
 
 use super::expressions;
 
-pub(super) fn remove_unused(body: &mut Vec<Statement>) {
-    let mut live = BTreeSet::new();
+pub(super) fn remove_unused(body: &mut Vec<Statement>, external: &BTreeSet<String>) {
+    let mut live = external.clone();
     collect(body, &mut live);
     prune(body, &live);
 }

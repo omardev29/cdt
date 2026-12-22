@@ -11,6 +11,7 @@ pub struct Program {
     pub globals: Vec<Statement>,
     pub imports: Vec<Import>,
     pub using: Vec<(bool, Path)>,
+    pub private_static: std::collections::HashSet<String>,
     pub exported_values: std::collections::HashSet<String>,
     pub functions: Vec<Function>,
     pub enums: Vec<Enumeration>,
@@ -43,6 +44,7 @@ pub enum StatementKind {
         static_value: bool,
         value: Expression,
     },
+    Nested(Function),
     Assign {
         name: String,
         value: Expression,
@@ -130,6 +132,7 @@ pub enum ExpressionKind {
 
 #[derive(Debug, Clone)]
 pub struct Function {
+    pub contracts: Vec<Contract>,
     pub asynchronous: bool,
     pub exported: bool,
     pub member: Option<(usize, Option<String>)>,
@@ -140,6 +143,12 @@ pub struct Function {
     pub generics: Vec<GenericParameter>,
     pub result: Type,
     pub body: Vec<Statement>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Contract {
+    pub ensures: bool,
+    pub predicate: Expression,
 }
 
 #[derive(Debug, Clone)]
@@ -254,6 +263,7 @@ pub struct Class {
     pub position: Position,
     pub exported: bool,
     pub abstract_class: bool,
+    pub static_class: bool,
     pub base: Option<String>,
     pub fields: Vec<Field>,
     pub methods: Vec<Method>,
@@ -278,6 +288,7 @@ pub enum Accessor {
 
 #[derive(Debug, Clone)]
 pub struct Method {
+    pub static_method: bool,
     pub function: Function,
     pub private: bool,
     pub abstract_method: bool,

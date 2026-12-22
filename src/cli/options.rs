@@ -14,6 +14,12 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     --locked             Require a matching package lockfile\n\
     --cfg NAME=BOOL      Set a Boolean directive flag\n\
     --deny-unsafe        Reject unsafe code and uninspected foreign artifacts\n\
+    --contracts          Enable runtime and verification contracts\n\
+    --export-lean        Emit a Lean model for supported contracted functions\n\
+    --verify=kani        Verify generated Rust and emit a JSON outcome\n\
+    --harness-file PATH  Load Rust #[kani::proof] harnesses\n\
+    --harness NAME       Select a Kani proof harness\n\
+    --unwind N           Set the Kani unwinding bound (default 10)\n\
     --help               Show usage\n\
     --version            Show the cdt version";
 
@@ -52,6 +58,9 @@ impl Runtime {
 }
 
 pub struct Options {
+    pub contracts: bool,
+    pub lean: bool,
+    pub verification: Option<crate::verification::kani::Request>,
     pub deny_unsafe: bool,
     pub runtime: Runtime,
     pub locked: bool,
@@ -70,6 +79,9 @@ pub struct Options {
 impl Options {
     pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
         Self {
+            contracts: false,
+            lean: false,
+            verification: None,
             runtime: Runtime::Hosted,
             deny_unsafe: false,
             locked: false,
@@ -102,6 +114,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
     let mut locked = false;
     let mut runtime = None;
     let mut deny_unsafe = false;
+    let (mut contracts, mut lean) = (false, false);
+    let (mut verify, mut harness_file, mut harness, mut unwind) = (false, None, None, None);
     let mut edition = None;
     while let Some(argument) = args.next() {
         match (flags, argument.to_str()) {
@@ -122,6 +136,34 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
                     "bare" => Runtime::Bare,
                     _ => return Err("unsupported runtime; use hosted, libc, or bare".into()),
                 });
+            }
+            (true, Some("--contracts")) => contracts = true,
+            (true, Some("--export-lean")) => {
+                lean = true;
+                contracts = true;
+            }
+            (true, Some("--verify=kani")) => verify = true,
+            (true, Some("--harness-file")) if harness_file.is_none() => {
+                harness_file = Some(PathBuf::from(
+                    args.next()
+                        .ok_or("--harness-file needs a Rust source path")?,
+                ));
+            }
+            (true, Some("--harness")) if harness.is_none() => {
+                harness = Some(
+                    args.next()
+                        .and_then(|value| value.into_string().ok())
+                        .filter(|name| !name.starts_with('-') && !name.is_empty())
+                        .ok_or("--harness needs a name")?,
+                );
+            }
+            (true, Some("--unwind")) if unwind.is_none() => {
+                unwind = Some(
+                    args.next()
+                        .and_then(|value| value.to_str()?.parse::<u32>().ok())
+                        .filter(|bound| *bound > 0)
+                        .ok_or("--unwind needs a positive integer")?,
+                );
             }
             (true, Some("--locked")) => locked = true,
             (true, Some("-std=2027")) => edition = Some(2027),
@@ -219,7 +261,30 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             runtime.name()
         ));
     }
+    if lean && (verify || mode != Mode::Build || release || runtime.minimal()) {
+        return Err("--export-lean generates a Lean file in the hosted profile".into());
+    }
+    if !verify && (harness_file.is_some() || harness.is_some() || unwind.is_some()) {
+        return Err("harness options require --verify=kani".into());
+    }
+    if verify
+        && (mode != Mode::Build
+            || release
+            || output.is_some()
+            || runtime.minimal()
+            || optimization.is_some_and(|level| level != "0"))
+    {
+        return Err("--verify=kani uses the hosted -O0 profile with no executable output".into());
+    }
+    let verification = verify.then(|| crate::verification::kani::Request {
+        file: harness_file,
+        harness,
+        unwind: unwind.unwrap_or(10),
+    });
     Ok(Action::Compile(Options {
+        contracts,
+        lean,
+        verification,
         deny_unsafe,
         runtime,
         locked,

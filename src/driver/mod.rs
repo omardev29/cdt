@@ -18,15 +18,52 @@ use crate::{
 use scratch::Scratch;
 
 pub fn compile(options: &Options) -> Result<(), String> {
-    let loaded = packages::load(options)?;
-    if loaded.library && options.mode == Mode::Build {
+    let mut loaded = packages::load(options)?;
+    if loaded.library
+        && options.mode == Mode::Build
+        && options.verification.is_none()
+        && !options.lean
+    {
         return Err(
             "a library has no executable entry; use cdt --check or import it from an application"
                 .into(),
         );
     }
+    let lean = options
+        .lean
+        .then(|| crate::verification::lean::export(&loaded.program))
+        .transpose()
+        .map_err(|error| loaded.sources.render(&[error]))?;
+    let domains = options
+        .verification
+        .as_ref()
+        .filter(|request| request.file.is_none())
+        .map_or_else(Vec::new, |_| {
+            crate::verification::contracts::domains(
+                &loaded.program.functions,
+                loaded.sources.maps(),
+            )
+        });
+    let harness =
+        crate::verification::contracts::prepare(&mut loaded.program.functions, options.contracts)
+            .map_err(|error| loaded.sources.render(&[error]))?;
     let mut program = semantics::check(loaded.program, &loaded.foreign)
         .map_err(|error| loaded.sources.render(&[error]))?;
+    if let Some(lean) = lean {
+        use std::{fs::OpenOptions, io::Write};
+        let path = options
+            .output
+            .clone()
+            .unwrap_or_else(|| options.input.with_extension("lean"));
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .map_err(|error| format!("cannot create Lean export '{}': {error}", path.display()))?;
+        return file
+            .write_all(lean.as_bytes())
+            .map_err(|error| error.to_string());
+    }
     crate::optimize::run(&mut program, options.optimization);
     if loaded.foreign.native.is_some() {
         eprintln!(
@@ -39,6 +76,7 @@ pub fn compile(options: &Options) -> Result<(), String> {
         options.runtime,
         loaded.sources.maps(),
         &loaded.foreign,
+        options.verification.is_some(),
     );
 
     if options.runtime.minimal()
@@ -86,6 +124,15 @@ pub fn compile(options: &Options) -> Result<(), String> {
         &loaded.foreign,
     )
     .map_err(|e| format!("cannot write temporary Rust project: {e}"))?;
+    if let Some(request) = &options.verification {
+        crate::verification::kani::harness(workspace.path(), request, &harness)?;
+        return crate::verification::kani::run(
+            workspace.path(),
+            options,
+            &rust.source_map,
+            &domains,
+        );
+    }
     project::run_cargo(workspace.path(), options, &rust.source_map)?;
     if let Some(lock) = loaded.lock {
         lock.write()?;

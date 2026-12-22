@@ -32,13 +32,28 @@ pub fn emit<'a>(
     runtime: Runtime,
     files: impl IntoIterator<Item = (usize, PathBuf, &'a str)>,
     foreign: &crate::interop::Catalog,
+    verification: bool,
 ) -> Emission {
     let mut emitter = Emitter {
         output: String::new(),
         fatal: false,
+        verification,
         runtime,
         foreign_types: &foreign.types,
         foreign_error: foreign.native.is_some(),
+        mutable_globals: program
+            .globals
+            .iter()
+            .filter_map(|statement| match &statement.kind {
+                StatementKind::Bind {
+                    global: true,
+                    mutable: true,
+                    symbol,
+                    ..
+                } => Some(symbol.clone()),
+                _ => None,
+            })
+            .collect(),
         native_calls: BTreeSet::new(),
         deferred_output: false,
         std_modules: BTreeSet::new(),
@@ -172,7 +187,12 @@ pub fn emit<'a>(
             }
         }
     }
-    if emitter.fatal && runtime.minimal() {
+    if emitter.fatal && verification {
+        emitter.line(
+            0,
+            r#"fn cdt_fatal(message: &str) -> ! { panic!("C∆ runtime error: {message}") }"#,
+        );
+    } else if emitter.fatal && runtime.minimal() {
         emitter.line(0, "fn cdt_fatal(message: &str) -> ! {");
         emitter.line(1, "use std::io::Write as _;");
         emitter.line(
@@ -200,9 +220,11 @@ pub fn emit<'a>(
 struct Emitter<'foreign> {
     foreign_types: &'foreign [String],
     foreign_error: bool,
+    mutable_globals: HashSet<String>,
     native_calls: BTreeSet<String>,
     output: String,
     fatal: bool,
+    verification: bool,
     runtime: Runtime,
     deferred_output: bool,
     std_modules: BTreeSet<&'static str>,
@@ -311,6 +333,13 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
+    fn global_lock(&mut self, symbol: &str) -> String {
+        self.fatal = true;
+        format!(
+            "g_{symbol}.get().unwrap_or_else(|| cdt_fatal(\"static field read before initialization\")).lock().unwrap_or_else(|_| cdt_fatal(\"static field lock is poisoned\"))"
+        )
+    }
+
     fn line(&mut self, depth: usize, code: impl std::fmt::Display) {
         for _ in 0..depth {
             self.output.push_str("    ");
@@ -363,7 +392,14 @@ impl Emitter<'_> {
                     return;
                 }
                 if *global {
-                    self.line(depth, format_args!("let _ = g_{symbol}.set({value});"));
+                    if *mutable {
+                        self.line(
+                            depth,
+                            format_args!("let _ = g_{symbol}.set(std::sync::Mutex::new({value}));"),
+                        );
+                    } else {
+                        self.line(depth, format_args!("let _ = g_{symbol}.set({value});"));
+                    }
                     return;
                 }
                 self.line(
@@ -373,7 +409,21 @@ impl Emitter<'_> {
             }
             StatementKind::Assign { symbol, value } => {
                 let value = self.expression(value);
-                self.line(depth, format_args!("v_{symbol} = {value};"));
+                if self.mutable_globals.contains(symbol) {
+                    let lock = self.global_lock(symbol);
+                    self.line(
+                        depth,
+                        format_args!("{{ let cdt_value = {value}; *{lock} = cdt_value; }}"),
+                    );
+                    return;
+                }
+                let dereference =
+                    if self.parameter_modes.get(symbol) == Some(&crate::ir::UseMode::Modify) {
+                        "*"
+                    } else {
+                        ""
+                    };
+                self.line(depth, format_args!("{dereference}v_{symbol} = {value};"));
             }
             StatementKind::Declare { symbol, ty } => {
                 let ty = self.rust_type(*ty);

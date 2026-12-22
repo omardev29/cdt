@@ -11,6 +11,7 @@ mod foreign;
 mod functions;
 mod generics;
 mod library;
+mod nested;
 mod ownership;
 
 use std::collections::HashMap;
@@ -33,6 +34,8 @@ pub fn check(
         result: program.result,
         classes: &classes,
         member: None,
+        nested: Vec::new(),
+        nested_bodies: Default::default(),
         present_refs: Default::default(),
         dynamic_calls: Default::default(),
         scopes: vec![HashMap::new()],
@@ -78,6 +81,7 @@ pub fn check(
             functions.push(checker.lower_function(function, format!("fn_{id}"))?);
         }
     }
+    functions.append(&mut checker.nested_bodies.borrow_mut());
     effects::infer(&mut functions);
     ownership::check(&mut functions, &globals, &mut body)?;
     classes.check_contracts(&program.functions, &functions)?;
@@ -110,6 +114,8 @@ struct Checker<'a> {
     foreign: &'a crate::interop::Catalog,
     classes: &'a classes::Classes,
     member: Option<(usize, Option<String>)>,
+    nested: Vec<nested::Local>,
+    nested_bodies: std::rc::Rc<std::cell::RefCell<Vec<ir::Function>>>,
     present_refs: std::collections::HashSet<String>,
     dynamic_calls: std::collections::HashSet<String>,
     result: Type,
@@ -143,6 +149,8 @@ impl Checker<'_> {
     }
 
     fn end_scope(&mut self) {
+        let depth = self.scopes.len();
+        self.nested.retain(|local| local.depth < depth);
         self.ended_bindings.extend(
             self.scopes
                 .pop()
@@ -161,6 +169,10 @@ impl Checker<'_> {
         let mut lowered = Vec::with_capacity(body.len());
         let mut next_is_guaranteed = guaranteed;
         for statement in body {
+            if let ast::StatementKind::Nested(function) = &statement.kind {
+                self.declare_nested(function)?;
+                continue;
+            }
             let (ir, exits) = self.statement(statement, next_is_guaranteed)?;
             next_is_guaranteed &= !can_interrupt_progress(statement);
             lowered.push(ir);
@@ -170,7 +182,11 @@ impl Checker<'_> {
     }
 
     fn symbol(&mut self, name: &str) -> String {
-        let symbol = format!("{}_{}", name.trim_start_matches('#'), self.next_symbol);
+        let symbol = format!(
+            "{}_{}",
+            name.trim_start_matches('#').replace('.', "_"),
+            self.next_symbol
+        );
         self.next_symbol += 1;
         symbol
     }
@@ -234,6 +250,7 @@ impl Checker<'_> {
         let position = statement.position;
         let mut returns = false;
         let kind = match &statement.kind {
+            Source::Nested(_) => unreachable!("nested declarations are lowered by the block"),
             Source::Using(_) => unreachable!("module linker resolves using declarations"),
             Source::Bind {
                 name,

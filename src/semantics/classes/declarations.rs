@@ -397,6 +397,7 @@ impl Classes {
             kind: S::Return(Some(value)),
         });
         Ok(Function {
+            contracts: Vec::new(),
             asynchronous: false,
             exported: false,
             member: Some((class.id, Some(CONSTRUCTING.into()))),

@@ -5,7 +5,7 @@ pub(crate) use diagnose::overflow;
 mod expressions;
 mod liveness;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ir::{Expression, Literal, Program, Statement, StatementKind as S, Type};
 
@@ -13,23 +13,55 @@ use evaluate::{Facts, Known, boolean};
 
 type Ranges = BTreeMap<String, (i128, i128)>;
 
+fn externally_mutable(program: &Program) -> BTreeSet<String> {
+    let locals = program.functions.iter().flat_map(|function| {
+        function
+            .parameters
+            .iter()
+            .zip(&function.modes)
+            .filter_map(|((name, _), mode)| {
+                (*mode == crate::ir::UseMode::Modify).then_some(name.clone())
+            })
+    });
+    let statics = program
+        .globals
+        .iter()
+        .filter_map(|statement| match &statement.kind {
+            S::Bind {
+                global: true,
+                mutable: true,
+                symbol,
+                ..
+            } => Some(symbol.clone()),
+            _ => None,
+        });
+    locals.chain(statics).collect()
+}
+
 pub fn run(program: &mut Program, level: &str) {
     if level == "0" {
         return;
     }
     let bounded = level != "1";
+    let external = externally_mutable(program);
     for body in std::iter::once(&mut program.body).chain(
         program
             .functions
             .iter_mut()
             .map(|function| &mut function.body),
     ) {
-        block(body, &mut Facts::new(), &Ranges::new(), bounded);
-        liveness::remove_unused(body);
+        block(body, &mut Facts::new(), &Ranges::new(), bounded, &external);
+        liveness::remove_unused(body, &external);
     }
 }
 
-fn block(body: &mut Vec<Statement>, known: &mut Facts, ranges: &Ranges, bounded: bool) {
+fn block(
+    body: &mut Vec<Statement>,
+    known: &mut Facts,
+    ranges: &Ranges,
+    bounded: bool,
+    external: &BTreeSet<String>,
+) {
     let mut result = Vec::with_capacity(body.len());
     for mut statement in std::mem::take(body) {
         let at = statement.position;
@@ -37,7 +69,7 @@ fn block(body: &mut Vec<Statement>, known: &mut Facts, ranges: &Ranges, bounded:
             && matches!(statement.kind, S::While { .. } | S::For { .. })
             && let Some(changes) = evaluate::simulate(&statement.kind, known)
         {
-            apply(&mut result, changes, known, at);
+            apply(&mut result, changes, known, at, external);
             continue;
         }
 
@@ -49,13 +81,15 @@ fn block(body: &mut Vec<Statement>, known: &mut Facts, ranges: &Ranges, bounded:
                 ..
             } => {
                 expressions::fold(rhs, known, ranges, bounded);
-                if !*global {
+                if !*global && !external.contains(symbol) {
                     evaluate::record(known, symbol, rhs);
                 }
             }
             S::Assign { symbol, value: rhs } => {
                 expressions::fold(rhs, known, ranges, bounded);
-                evaluate::record(known, symbol, rhs);
+                if !external.contains(symbol) {
+                    evaluate::record(known, symbol, rhs);
+                }
             }
             S::If { arms, alternative } => {
                 for (condition, _) in arms.iter_mut() {
@@ -79,12 +113,12 @@ fn block(body: &mut Vec<Statement>, known: &mut Facts, ranges: &Ranges, bounded:
                             std::mem::take(alternative),
                         ));
                     }
-                    block(&mut arms[0].1, known, ranges, bounded);
+                    block(&mut arms[0].1, known, ranges, bounded, external);
                 } else {
                     for (_, inner) in arms {
-                        block(inner, &mut known.clone(), ranges, bounded);
+                        block(inner, &mut known.clone(), ranges, bounded, external);
                     }
-                    block(alternative, &mut known.clone(), ranges, bounded);
+                    block(alternative, &mut known.clone(), ranges, bounded, external);
                     known.clear();
                 }
             }
@@ -94,7 +128,7 @@ fn block(body: &mut Vec<Statement>, known: &mut Facts, ranges: &Ranges, bounded:
                 }
                 known.clear();
                 expressions::fold(condition, known, ranges, bounded);
-                block(body, &mut Facts::new(), ranges, bounded);
+                block(body, &mut Facts::new(), ranges, bounded, external);
             }
             S::For {
                 pair,
@@ -123,13 +157,19 @@ fn block(body: &mut Vec<Statement>, known: &mut Facts, ranges: &Ranges, bounded:
                 } else {
                     ranges.clone()
                 };
-                block(body, &mut Facts::new(), &local_ranges, bounded);
+                block(body, &mut Facts::new(), &local_ranges, bounded, external);
                 known.clear();
             }
             S::Try(inner, catches) => {
-                block(inner, &mut known.clone(), ranges, bounded);
+                block(inner, &mut known.clone(), ranges, bounded, external);
                 for catch in catches {
-                    block(&mut catch.body, &mut Facts::new(), ranges, bounded);
+                    block(
+                        &mut catch.body,
+                        &mut Facts::new(),
+                        ranges,
+                        bounded,
+                        external,
+                    );
                 }
                 known.clear();
             }
@@ -139,7 +179,7 @@ fn block(body: &mut Vec<Statement>, known: &mut Facts, ranges: &Ranges, bounded:
                     if let Some(guard) = &mut arm.guard {
                         expressions::fold(guard, known, ranges, bounded);
                     }
-                    block(&mut arm.body, &mut known.clone(), ranges, bounded);
+                    block(&mut arm.body, &mut known.clone(), ranges, bounded, external);
                 }
                 known.clear();
             }
@@ -167,6 +207,7 @@ fn apply(
     changes: Facts,
     known: &mut Facts,
     at: crate::diagnostics::Position,
+    external: &BTreeSet<String>,
 ) {
     for (symbol, fact) in changes {
         let Known { ty, literal } = &fact;
@@ -177,6 +218,8 @@ fn apply(
                 value: Expression::literal(at, *ty, literal.clone()),
             },
         });
-        known.insert(symbol, fact);
+        if !external.contains(&symbol) {
+            known.insert(symbol, fact);
+        }
     }
 }

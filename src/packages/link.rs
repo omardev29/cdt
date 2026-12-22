@@ -1,4 +1,5 @@
-mod tree;
+mod static_classes;
+pub(crate) mod tree;
 mod types;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -19,6 +20,9 @@ struct Surface {
 }
 
 pub(super) fn combine(mut modules: Vec<Module>) -> Result<ast::Program, Diagnostic> {
+    for module in &mut modules {
+        static_classes::extract(&mut module.program)?;
+    }
     let mut surfaces = build_surfaces(&mut modules)?;
     let mut visited = HashSet::new();
     for index in 0..modules.len() {
@@ -38,6 +42,7 @@ pub(super) fn combine(mut modules: Vec<Module>) -> Result<ast::Program, Diagnost
                 .program
                 .classes
                 .iter()
+                .filter(|class| !class.static_class)
                 .map(move |class| (canonical(index, &class.name), class.id))
         })
         .collect();
@@ -55,6 +60,7 @@ pub(super) fn combine(mut modules: Vec<Module>) -> Result<ast::Program, Diagnost
         combined.macros.extend(module.program.macros);
     }
     combined.globals.extend(entry_globals);
+    combined.classes.retain(|class| !class.static_class);
     combined.globals = order_initializers(combined.globals, &combined.functions, &combined.macros)?;
     Ok(combined)
 }
@@ -72,7 +78,11 @@ fn build_surfaces(modules: &mut [Module]) -> Result<Vec<Surface>, Diagnostic> {
     for (index, module) in modules.iter_mut().enumerate() {
         let mut surface = Surface::default();
         for class in &module.program.classes {
-            for name in [class.name.clone(), format!("{}.new", class.name)] {
+            let mut exposed = vec![class.name.clone()];
+            if !class.static_class {
+                exposed.push(format!("{}.new", class.name));
+            }
+            for name in exposed {
                 insert(
                     &mut surface.internal,
                     name.clone(),
@@ -101,9 +111,11 @@ fn build_surfaces(modules: &mut [Module]) -> Result<Vec<Surface>, Diagnostic> {
         }
         for statement in &module.program.globals {
             if let StatementKind::Bind { name, .. } = &statement.kind {
-                surface
-                    .internal
-                    .insert(name.clone(), canonical(index, name));
+                if !module.program.private_static.contains(name) {
+                    surface
+                        .internal
+                        .insert(name.clone(), canonical(index, name));
+                }
                 if module.program.exported_values.contains(name) {
                     surface.public.insert(name.clone(), canonical(index, name));
                 }
@@ -123,9 +135,11 @@ fn build_surfaces(modules: &mut [Module]) -> Result<Vec<Surface>, Diagnostic> {
             if module.program.globals.iter().any(|statement| matches!(&statement.kind, StatementKind::Bind { name: field, .. } if field == name)) {
                 return Err(Diagnostic::new(function.position, format!("function '{name}' conflicts with a module value")));
             }
-            surface
-                .internal
-                .insert(name.clone(), canonical(index, name));
+            if !module.program.private_static.contains(name) {
+                surface
+                    .internal
+                    .insert(name.clone(), canonical(index, name));
+            }
             if function.exported {
                 let exposure = if overloads[name].1 {
                     format!("cdt_api_{index}_{name}")
@@ -259,11 +273,12 @@ fn imported(index: usize, module: &Module, surfaces: &[Surface]) -> Result<Names
                 symbol.clone(),
                 source.path.position,
             )?;
-            if let Some(constructor) = visible.get(&format!("{member}.new")) {
+            let prefix = format!("{member}.");
+            for (name, value) in visible.iter().filter(|(name, _)| name.starts_with(&prefix)) {
                 insert(
                     &mut names,
-                    format!("{alias}.new"),
-                    constructor.clone(),
+                    format!("{alias}.{}", &name[prefix.len()..]),
+                    value.clone(),
                     source.path.position,
                 )?;
             }
@@ -378,8 +393,16 @@ fn using(names: &mut Names, path: &ast::Path) -> Result<(String, String), Diagno
     })?;
     let name = path.parts.last().unwrap().clone();
     insert(names, name.clone(), value.clone(), path.position)?;
-    if let Some(constructor) = names.get(&format!("{qualified}.new")).cloned() {
-        insert(names, format!("{name}.new"), constructor, path.position)?;
+    let prefix = format!("{qualified}.");
+    let members: Vec<_> = names
+        .iter()
+        .filter_map(|(key, value)| {
+            key.strip_prefix(&prefix)
+                .map(|member| (format!("{name}.{member}"), value.clone()))
+        })
+        .collect();
+    for (alias, value) in members {
+        insert(names, alias, value, path.position)?;
     }
     Ok((name, value))
 }
@@ -399,17 +422,24 @@ fn rewrite(
             definition.body.position,
         )?;
     }
-    let with_using = |position: Position| {
+    let private = module.program.private_static.clone();
+    let with_using = |position: Position, owner: Option<&str>| {
         let mut scoped = names.clone();
         for (_, path) in &module.program.using {
             if path.position.line <= position.line {
                 using(&mut scoped, path)?;
             }
         }
+        if let Some(owner) = owner {
+            let prefix = format!("{owner}.");
+            for member in private.iter().filter(|name| name.starts_with(&prefix)) {
+                scoped.insert(member.clone(), canonical(index, member));
+            }
+        }
         Ok::<_, Diagnostic>(scoped)
     };
     for definition in &mut module.program.macros {
-        let symbols = with_using(definition.body.position)?;
+        let symbols = with_using(definition.body.position, None)?;
         tree::rewrite_expression(
             &mut definition.body,
             &symbols,
@@ -418,14 +448,20 @@ fn rewrite(
         definition.name = canonical(index, &definition.name);
     }
     for statement in &mut module.program.globals {
-        let symbols = with_using(statement.position)?;
         if let StatementKind::Bind { name, value, .. } = &mut statement.kind {
+            let symbols = with_using(
+                statement.position,
+                name.rsplit_once('.').map(|(owner, _)| owner),
+            )?;
             tree::rewrite_expression(value, &symbols, &HashSet::new())?;
             *name = canonical(index, name);
         }
     }
     for function in &mut module.program.functions {
-        let symbols = with_using(function.position)?;
+        let symbols = with_using(
+            function.position,
+            function.name.rsplit_once('.').map(|(owner, _)| owner),
+        )?;
         for parameter in &mut function.parameters {
             if let Some(default) = &mut parameter.default {
                 tree::rewrite_expression(default, &symbols, &HashSet::new())?;
@@ -436,7 +472,7 @@ fn rewrite(
         function.name = canonical(index, &function.name);
     }
     for class in &mut module.program.classes {
-        let symbols = with_using(class.position)?;
+        let symbols = with_using(class.position, Some(&class.name))?;
         if let Some(base) = &mut class.base
             && let Some(symbol) = symbols.get(base)
         {
@@ -475,12 +511,12 @@ fn rewrite(
         }
         class.name = canonical(index, &class.name);
     }
-    let symbols = with_using(module.program.position)?;
+    let symbols = with_using(module.program.position, None)?;
     tree::rewrite_block(&mut module.program.body, &symbols, HashSet::new())?;
     let mut ids = HashMap::new();
     for (path, pending) in &module.program.class_types {
         let name = path.parts.join(".");
-        let symbols = with_using(path.position)?;
+        let symbols = with_using(path.position, None)?;
         let id = symbols
             .get(&name)
             .and_then(|resolved| class_ids.get(resolved))

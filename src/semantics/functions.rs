@@ -9,7 +9,7 @@ use crate::{
 use super::{Binding, Checker, constants, generics, require_type};
 
 pub(super) type Overloads<'a> = HashMap<&'a str, Vec<(usize, &'a ast::Function)>>;
-type CandidateScore = (bool, usize, usize, bool);
+pub(super) type CandidateScore = (bool, usize, usize, bool);
 
 pub(super) fn register(functions: &[ast::Function]) -> Result<Overloads<'_>, Diagnostic> {
     let mut groups = Overloads::new();
@@ -116,7 +116,7 @@ impl<'a> Checker<'a> {
         self.asynchronous = function.asynchronous;
         let (body, returns) = self.statements(&function.body, true)?;
         self.asynchronous = false;
-        self.scopes.pop();
+        self.end_scope();
         self.ended_bindings.clear();
         self.member = None;
         if function.result != Type::Void && !returns {
@@ -137,6 +137,7 @@ impl<'a> Checker<'a> {
             parameters,
             modes: vec![ir::UseMode::Read; function.parameters.len()],
             return_origin: None,
+            captures: 0,
             variadic: function
                 .parameters
                 .last()
@@ -162,6 +163,26 @@ impl<'a> Checker<'a> {
                 position,
                 format!("binding '{name}' is not callable"),
             ));
+        }
+        if let Some(local) = self
+            .nested
+            .iter()
+            .rev()
+            .find(|local| local.function.name == name)
+            .cloned()
+        {
+            return self.call_nested(
+                &local,
+                arguments,
+                CallSite {
+                    mode: CallMode::Sync,
+                    types,
+                    position,
+                    guaranteed,
+                    context,
+                    receiver: None,
+                },
+            );
         }
         if let Some(signature) = self.foreign.get(name) {
             if !types.is_empty() {
@@ -376,7 +397,7 @@ impl<'a> Checker<'a> {
         Ok(Expression::literal(source.position, ty, literal))
     }
 
-    fn candidate(
+    pub(super) fn candidate(
         &mut self,
         id: usize,
         function: &ast::Function,

@@ -285,3 +285,7 @@ mod services;
 
 #[cfg(target_arch = "x86_64")]
 mod foreign;
+
+mod contracts;
+mod nested;
+mod static_classes;

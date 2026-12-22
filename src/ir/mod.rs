@@ -229,6 +229,7 @@ pub struct Function {
     pub position: Position,
     pub parameters: Vec<(String, Type)>,
     pub modes: Vec<UseMode>,
+    pub captures: usize,
     pub return_origin: Option<usize>,
     pub variadic: bool,
     pub body: Vec<Statement>,

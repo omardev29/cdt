@@ -35,3 +35,15 @@ jobs:
           persist-credentials: false
       - name: Check arithmetic runtime budgets
         run: bash .github/scripts/test-arithmetic.sh
+
+  verification:
+    name: Linux Kani and Lean
+    runs-on: ubuntu-latest
+    container: rust:1.100.1-bookworm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30eaf803
+        with:
+          persist-credentials: false
+      - name: Run the pinned verification tools
+        run: bash .github/scripts/test-verification.sh

@@ -63,7 +63,7 @@ impl Parser {
                 _ => None,
             })
             .collect();
-        let class_types = tokens
+        let mut class_types = tokens
             .windows(2)
             .filter_map(|pair| match (&pair[0].kind, &pair[1].kind) {
                 (Kind::Class, Kind::Identifier(name)) => {
@@ -72,6 +72,14 @@ impl Parser {
                 _ => None,
             })
             .collect::<std::collections::HashMap<_, _>>();
+        let class_names: Vec<_> = class_types.keys().cloned().collect();
+        for pair in tokens.windows(3) {
+            if let (Kind::Static, Kind::Class, Kind::Identifier(name)) =
+                (&pair[0].kind, &pair[1].kind, &pair[2].kind)
+            {
+                class_types.remove(name);
+            }
+        }
         Self {
             function_names: tokens
                 .windows(2)
@@ -84,7 +92,7 @@ impl Parser {
             imported_names: enum_types
                 .keys()
                 .cloned()
-                .chain(class_types.keys().cloned())
+                .chain(class_names)
                 .chain(["Path".into(), "Rng".into()])
                 .collect(),
             enum_types,
@@ -334,7 +342,9 @@ impl Parser {
 
     fn statement_line(&mut self, statements: &mut Vec<Statement>) -> Result<(), Diagnostic> {
         let position = self.peek().position;
-        let kind = if self.take_if(&Kind::If) {
+        let kind = if self.peek().kind == Kind::Func {
+            StatementKind::Nested(self.function(false, false)?)
+        } else if self.take_if(&Kind::If) {
             let mut arms = vec![(self.expression(0)?, self.block()?)];
             while self.take_if(&Kind::Elif) {
                 arms.push((self.expression(0)?, self.block()?));

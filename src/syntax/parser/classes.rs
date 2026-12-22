@@ -8,6 +8,7 @@ use super::{Kind, Parser};
 
 impl Parser {
     pub(super) fn class(&mut self, exported: bool) -> Result<Class, Diagnostic> {
+        let static_class = self.take_if(&Kind::Static);
         let abstract_class = self.take_if(&Kind::Abstract);
         let position = self.peek().position;
         self.expect(Kind::Class, "expected 'class'")?;
@@ -17,6 +18,12 @@ impl Parser {
         } else {
             None
         };
+        if static_class && (abstract_class || base.is_some()) {
+            return Err(Diagnostic::new(
+                position,
+                "a static class cannot be abstract or extend another class",
+            ));
+        }
         self.expect(Kind::Colon, "expected ':' after class declaration")?;
         self.expect(Kind::Newline, "expected a newline before class members")?;
         self.expect(Kind::Indent, "expected tab-indented class members")?;
@@ -31,7 +38,7 @@ impl Parser {
                 self.expect(Kind::Newline, "expected a newline after access label")?;
                 if !matches!(
                     self.peek().kind,
-                    Kind::Var | Kind::Func | Kind::Override | Kind::Abstract
+                    Kind::Var | Kind::Func | Kind::Override | Kind::Abstract | Kind::Static
                 ) {
                     return Err(Diagnostic::new(
                         at,
@@ -41,6 +48,7 @@ impl Parser {
             } else if self.take_if(&Kind::Var) {
                 fields.push(self.field(private, at)?);
             } else {
+                let static_method = self.take_if(&Kind::Static) || static_class;
                 let abstract_method = self.take_if(&Kind::Abstract);
                 let overrides = self.take_if(&Kind::Override);
                 if self.peek().kind != Kind::Func {
@@ -49,7 +57,14 @@ impl Parser {
                         "expected a class field, method, or access label",
                     ));
                 }
+                if static_method && (abstract_method || overrides) {
+                    return Err(Diagnostic::new(
+                        at,
+                        "a static method cannot be abstract or override an instance method",
+                    ));
+                }
                 methods.push(Method {
+                    static_method,
                     function: self.function(false, abstract_method)?,
                     private,
                     abstract_method,
@@ -63,6 +78,7 @@ impl Parser {
             position,
             exported,
             abstract_class,
+            static_class,
             base,
             fields,
             methods,
@@ -129,6 +145,7 @@ impl Parser {
                     });
                 }
                 Accessor::Inline(Function {
+                    contracts: Vec::new(),
                     asynchronous: false,
                     exported: false,
                     member: None,

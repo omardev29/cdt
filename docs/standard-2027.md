@@ -269,6 +269,44 @@ cdt represents concrete instances as Rust structs with embedded base storage. A 
 
 Constructors initialize locals in base and field declaration order, then assemble the value. Class storage is unavailable as a complete receiver during that initialization. Constructor code can access initialized fields directly and an explicit `super._init(...)` must be its first statement. Field initializers write the backing slot. On typed early error, Rust releases the initialized locals, including an initialized base. A non-null pattern on a nullable reference binds a checked shared view.
 
+### Nested functions and static namespaces
+
+A synchronous `func` declaration inside a block is visible from its
+declaration to the end of that block, including nested blocks and its own
+body. Nested functions can read or mutate visible outer bindings according
+to the ordinary ownership rules. Each call observes the enclosing binding
+at that point. A nested function can call other visible local functions.
+Nested functions are scoped callable declarations. The current backend
+supports nongeneric, nonvariadic signatures and direct calls.
+
+```cdelta
+static class GameManager:
+	var money: int = 0
+
+	func deposit(amount: int) -> void:
+		GameManager.money += amount
+
+func main() -> void:
+	auto amount = 5
+
+	func grant() -> void:
+		GameManager.deposit(amount)
+		amount += 1
+
+	grant()
+	println(GameManager.money)
+```
+
+A `static class` is a namespace with one copy of each static field per
+program. Its methods have no receiver. Its fields have explicit
+initializers and use plain numeric or Boolean storage in the initial
+implementation. It has no constructors or inheritance. An ordinary
+class can declare a `static func` and call it through its class name.
+Access labels and exports apply to the static namespace. Each individual
+field read or write is synchronized. A read-modify-write sequence such as
+`+=`, and any method coordinating multiple accesses, requires external
+synchronization when concurrent callers need an atomic transaction.
+
 ## 8. Modules, exports, and packages
 
 A package has sources, a `cdt.toml` manifest, and dependency aliases. Module paths resolve relative to the package's source root. An entry file uses the nearest manifest found in its ancestor directories. The current directory is not an implicit module search path. The frontend registers top-level types and signatures before checking bodies. Functions and types can refer across module cycles. A cycle in value initialization is rejected with its dependency path.
@@ -585,7 +623,8 @@ compound      = "if" expression ":" block
               | "while" expression ":" block
               | "for" ( pattern | name ) "in" expression ":" block
               | "try" ":" block ( typed_catch { typed_catch } [ catch_all ] | catch_all )
-              | "match" expression ":" NL INDENT case { case } DEDENT ;
+              | "match" expression ":" NL INDENT case { case } DEDENT
+              | signature ":" block ;
 typed_catch   = "catch" name ":" type ":" block ;
 catch_all     = "catch" name ":" block ;
 case          = "case" pattern [ "if" expression ] ":" block ;
@@ -594,7 +633,8 @@ declaration   = import | function | class | enumeration
               | "export" using_alias NL ;
 import        = "import" name { "." name } [ "." "*" | "as" ( name | "*" ) ] NL ;
 using_alias   = "using" name "." name { "." name } ;
-function      = [ "export" ] function_modifiers signature ":" block ;
+function      = { annotation } [ "export" ] function_modifiers signature ":" block ;
+annotation    = "@" ( "requires" | "ensures" ) "(" expression ")" NL ;
 function_modifiers = [ "inline" ] [ "constexpr" ] ;
 signature     = "func" name [ generics ] "(" [ parameters ] ")" "->" type ;
 parameters    = function_param { "," function_param } [ "," variadic ] | variadic ;
@@ -603,14 +643,14 @@ parameter     = name ":" type ;
 variadic      = "..." name ":" type ;
 generics      = "[" generic { "," generic } "]" ;
 generic       = name [ ":" name { "+" name } ] ;
-class         = [ "export" ] [ "abstract" ] "class" name [ "extends" name ]
+class         = [ "export" ] [ "abstract" | "static" ] "class" name [ "extends" name ]
                 ":" NL INDENT class_body DEDENT ;
 class_body    = member { member } { section } | section { section } ;
 section       = visibility ":" NL member { member } ;
 visibility    = "public" | "private" ;
 member        = [ "inline" ] "var" name ":" type
                 ( "=" expression ( NL | ":" accessors ) | ":" accessors )
-              | [ "override" ] function_modifiers signature ":" block
+              | [ "override" | "static" ] function_modifiers signature ":" block
               | "abstract" signature NL ;
 enumeration   = [ "export" ] "enum" name ":" NL INDENT variant { variant } DEDENT ;
 variant       = name [ "(" parameter { "," parameter } ")" ] NL ;
@@ -647,10 +687,15 @@ This section specifies the planned cdt interface. The compilation host tested in
 | `-verbose-rust` | With `-R`, include source locations with the corresponding original source lines, lowering decisions, inferred shared storage, and meaningful simplifications. |
 | `--deny-unsafe` | Reject detected unsafe code and incomplete inspection under the policy below. |
 | `--verify=kani` | Invoke the optional Kani extension and report evidence and limits. |
+| `--contracts` | Enable the optional runtime and verification contract extension. |
+| `--export-lean` | Emit a Lean model for supported contracted functions. |
 
 `-R` applies semantic checks and FFI policy before export and may resolve dependency signatures. The exported project protects its files against accidental overwrite. Verbose annotations have no effect on the program. Without `-R`, Rust can be generated in a working directory and retained when requested for diagnosis.
 
 Human-readable diagnostics go to stderr. Machine-readable diagnostics include code, severity, source range, and optional related locations and fixes. cdt exits with zero for success, 1 for compilation, link, or check failure, and 2 for invalid CLI use. These are compiler statuses. A generated executable has its own entry-point status rules.
+
+The [verification guide](verification.md) describes the optional flags,
+supported verifier versions, evidence format, and verified subsets.
 
 ## 13. Foreign interfaces and trust boundary
 

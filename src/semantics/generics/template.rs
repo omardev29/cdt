@@ -138,7 +138,7 @@ fn check_block(
                     check_block(&arm.body, scope, bounds)?;
                 }
             }
-            S::Using(_) | S::Return(None) | S::Break | S::Continue => {}
+            S::Nested(_) | S::Using(_) | S::Return(None) | S::Break | S::Continue => {}
         }
     }
     Ok(())

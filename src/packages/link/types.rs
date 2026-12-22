@@ -70,6 +70,7 @@ fn block(body: &mut [ast::Statement], remap: &impl Fn(&mut Type)) {
     let visit = |value: &mut ast::Expression| expression(value, remap);
     for statement in body {
         match &mut statement.kind {
+            S::Nested(function) => signature(function, remap),
             S::Bind {
                 declared, value, ..
             } => {

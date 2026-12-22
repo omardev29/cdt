@@ -1,6 +1,6 @@
 # cdt
 
-`cdt` **0.12.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release adds automatic Rust crate imports and best-effort C and C++ interoperability.
+`cdt` **0.14.0** transpiles C∆ 2027 to Rust and uses Cargo and rustc to build native Linux executables. This release adds nested functions, static classes, and optional Kani contracts and Lean export.
 
 - [Learn C∆ with runnable language examples](examples/README.md)
 - [Explore the standard library by module](https://github.com/omardev29/cdelta-std/tree/main/examples)
@@ -217,3 +217,11 @@ cdt --release -Oz --runtime=bare examples/hello.cdt -o hello
 See the [runtime and concurrency contracts](docs/standard-2027.md#concurrency)
 for the optional hosted `std.thread` and `std.task` modules and the minimal
 runtime restrictions.
+
+## Verification and contracts
+
+Use `--verify=kani` to check generated Rust with an explicit harness and
+get a JSON result. With `--contracts`, cdt checks `@requires` and
+`@ensures` in builds and can generate contract harnesses. The
+`--export-lean` extension emits a model for small pure contracted
+functions. See the [verification guide](docs/verification.md).

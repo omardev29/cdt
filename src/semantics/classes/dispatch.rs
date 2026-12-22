@@ -118,6 +118,7 @@ impl Classes {
                 }];
                 parameters.extend(params);
                 functions.push(Function {
+                    contracts: Vec::new(),
                     asynchronous: false,
                     exported: false,
                     member: None,

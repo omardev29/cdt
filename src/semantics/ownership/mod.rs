@@ -27,7 +27,9 @@ pub(super) fn check(
                 .parameters
                 .iter()
                 .enumerate()
-                .filter(|(_, (_, ty))| ty.owned())
+                .filter(|(index, (_, ty))| {
+                    ty.owned() || *index >= function.parameters.len() - function.captures
+                })
                 .map(|(index, (name, _))| (name.as_str(), index))
                 .collect();
             let mut required = modes[&function.symbol].clone();

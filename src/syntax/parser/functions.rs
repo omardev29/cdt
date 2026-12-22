@@ -1,7 +1,7 @@
 use crate::{
     diagnostics::Diagnostic,
     ir::Type,
-    syntax::ast::{Function, Parameter},
+    syntax::ast::{Contract, Function, Parameter},
 };
 
 use super::{Kind, Parser, Program, StatementKind};
@@ -16,6 +16,7 @@ impl Parser {
             globals: Vec::new(),
             imports: Vec::new(),
             using: Vec::new(),
+            private_static: Default::default(),
             exported_values: Default::default(),
             functions: Vec::new(),
             enums: Vec::new(),
@@ -26,8 +27,18 @@ impl Parser {
         };
         let mut main = false;
         while self.peek().kind != Kind::End {
+            let contracts = self.contracts()?;
             let exported = self.take_if(&Kind::Export);
-            if matches!(self.peek().kind, Kind::Class | Kind::Abstract) {
+            if !contracts.is_empty() && self.peek().kind != Kind::Func {
+                return Err(Diagnostic::new(
+                    self.peek().position,
+                    "contracts must annotate a synchronous function",
+                ));
+            }
+            if matches!(
+                self.peek().kind,
+                Kind::Class | Kind::Abstract | Kind::Static
+            ) {
                 let class = self.class(exported)?;
                 if program
                     .classes
@@ -90,6 +101,7 @@ impl Parser {
                 }
                 let mut function = self.function(exported, false)?;
                 function.asynchronous = asynchronous;
+                function.contracts = contracts;
                 if asynchronous && function.name == "main" {
                     return Err(Diagnostic::new(
                         function.position,
@@ -97,6 +109,12 @@ impl Parser {
                     ));
                 }
                 if function.name == "main" {
+                    if !function.contracts.is_empty() {
+                        return Err(Diagnostic::new(
+                            function.position,
+                            "annotate a separate function called by main",
+                        ));
+                    }
                     if script
                         || module
                         || main
@@ -164,6 +182,31 @@ impl Parser {
         Ok(program)
     }
 
+    fn contracts(&mut self) -> Result<Vec<Contract>, Diagnostic> {
+        let mut contracts = Vec::new();
+        while self.take_if(&Kind::At) {
+            let at = self.peek().position;
+            let name = self.name()?;
+            let ensures = match name.as_str() {
+                "requires" => false,
+                "ensures" => true,
+                _ => return Err(Diagnostic::new(at, "expected @requires or @ensures")),
+            };
+            self.expect(
+                Kind::LeftParen,
+                "expected '(' before the contract predicate",
+            )?;
+            let predicate = self.expression(0)?;
+            self.expect(
+                Kind::RightParen,
+                "expected ')' after the contract predicate",
+            )?;
+            self.expect(Kind::Newline, "expected a newline after the contract")?;
+            contracts.push(Contract { ensures, predicate });
+        }
+        Ok(contracts)
+    }
+
     pub(super) fn function(
         &mut self,
         exported: bool,
@@ -171,6 +214,7 @@ impl Parser {
     ) -> Result<Function, Diagnostic> {
         let position = self.tokens.next().unwrap().position;
         let name = self.name()?;
+        let outer_types = std::mem::take(&mut self.type_variables);
         let generics = self.generic_parameters()?;
         self.expect(Kind::LeftParen, "expected '(' after function name")?;
         let mut parameters = Vec::new();
@@ -231,8 +275,9 @@ impl Parser {
         } else {
             self.block()?
         };
-        self.type_variables.clear();
+        self.type_variables = outer_types;
         Ok(Function {
+            contracts: Vec::new(),
             asynchronous: false,
             generics,
             exported,

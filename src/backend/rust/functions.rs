@@ -13,6 +13,11 @@ impl Emitter<'_> {
             } = &statement.kind
             {
                 let storage = self.rust_type(value.ty).replace('&', "&'static ");
+                let storage = if self.mutable_globals.contains(symbol) {
+                    format!("std::sync::Mutex<{storage}>")
+                } else {
+                    storage
+                };
                 self.line(0, format_args!("static g_{symbol}: std::sync::OnceLock<{storage}> = std::sync::OnceLock::new();"));
             }
         }
@@ -28,8 +33,13 @@ impl Emitter<'_> {
                     } else {
                         ""
                     };
-                    if ty.owned() {
-                        let storage = self.rust_type(*ty).replace('&', "&'static ");
+                    if ty.owned() || *mode == UseMode::Modify {
+                        let storage = self.rust_type(*ty);
+                        let storage = if ty.owned() {
+                            storage.replace('&', "&'static ")
+                        } else {
+                            storage
+                        };
                         self.parameter_modes.insert(name.clone(), *mode);
                         match mode {
                             UseMode::Read => format!("v_{name}: &{lifetime}{storage}"),

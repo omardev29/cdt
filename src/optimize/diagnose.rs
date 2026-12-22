@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::{
     diagnostics::Diagnostic,
     ir::{
@@ -9,6 +11,7 @@ use super::evaluate::{Facts, boolean, integer, record, value};
 
 /// Check straight-line paths before optional optimization changes their shape.
 pub(crate) fn overflow(program: &Program) -> Result<(), Diagnostic> {
+    let external = super::externally_mutable(program);
     for statements in std::iter::once(program.globals.as_slice())
         .chain(
             program
@@ -18,19 +21,25 @@ pub(crate) fn overflow(program: &Program) -> Result<(), Diagnostic> {
         )
         .chain(std::iter::once(program.body.as_slice()))
     {
-        block(statements, &mut Facts::new())?;
+        block(statements, &mut Facts::new(), &external)?;
     }
     Ok(())
 }
 
-fn block(body: &[Statement], facts: &mut Facts) -> Result<bool, Diagnostic> {
+fn block(
+    body: &[Statement],
+    facts: &mut Facts,
+    external: &BTreeSet<String>,
+) -> Result<bool, Diagnostic> {
     for statement in body {
         match &statement.kind {
             S::Bind { symbol, value, .. } | S::Assign { symbol, value } => {
                 if !expression(value, facts)? {
                     return Ok(false);
                 }
-                record(facts, symbol, value);
+                if !external.contains(symbol) {
+                    record(facts, symbol, value);
+                }
             }
             S::Discard(item) => {
                 if !expression(item, facts)? {
@@ -62,7 +71,7 @@ fn block(body: &[Statement], facts: &mut Facts) -> Result<bool, Diagnostic> {
                         None => return Ok(false),
                     }
                 }
-                if !block(selected, facts)? {
+                if !block(selected, facts, external)? {
                     return Ok(false);
                 }
             }

@@ -61,12 +61,26 @@ impl Emitter<'_> {
             TaskRun | TaskYield => "task",
             Seeded | Random | TryRandom | SeedRandom | SeedTryRandom => "random",
             CheckedAdd | CheckedDiv | CheckedMul => "math",
-            NonEmpty | Abs | Sqrt | Round | Trunc | Min | Max | Clamp => "",
+            ContractRequires | ContractEnsures | NonEmpty | Abs | Sqrt | Round | Trunc | Min
+            | Max | Clamp => "",
         };
         if !module.is_empty() {
             self.std_modules.insert(module);
         }
         match op {
+            ContractRequires | ContractEnsures => {
+                let label = if op == ContractRequires {
+                    "@requires failed"
+                } else {
+                    "@ensures failed"
+                };
+                if self.verification {
+                    format!("assert!({}, {label:?})", raw[0])
+                } else {
+                    self.fatal = true;
+                    format!("{{ if !({}) {{ cdt_fatal({label:?}); }} }}", raw[0])
+                }
+            }
             ThreadSpawn | TaskRun => unreachable!("concurrent calls lower as function calls"),
             ThreadJoin => {
                 self.fatal = true;

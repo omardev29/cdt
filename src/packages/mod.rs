@@ -1,7 +1,7 @@
 //! Package and module resolution for the C∆ frontend.
 mod git;
 mod install;
-mod link;
+pub(crate) mod link;
 mod lock;
 mod manifest;
 pub(crate) use manifest::{confined, read as read_manifest};

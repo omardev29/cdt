@@ -85,6 +85,20 @@ impl SourceMap {
         output
     }
 
+    pub fn locate<'a>(
+        &'a self,
+        generated_line: usize,
+        default: &'a Path,
+    ) -> Option<(&'a Path, usize, usize)> {
+        let index = self
+            .positions
+            .binary_search_by_key(&generated_line, |(line, _)| *line)
+            .ok()?;
+        let position = self.positions[index].1;
+        let (file, line) = self.original(position, default);
+        Some((file, line, position.column))
+    }
+
     pub fn remap(&self, diagnostics: &str, source: &Path) -> String {
         diagnostics
             .lines()

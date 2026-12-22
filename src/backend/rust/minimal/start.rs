@@ -75,6 +75,19 @@ unsafe impl GlobalAlloc for Allocator {
 pub mod sync {
     use super::OnceCell;
 
+    pub struct Mutex<T>(core::cell::RefCell<T>);
+
+    // Minimal programs execute on one thread.
+    unsafe impl<T: Send> Sync for Mutex<T> {}
+    impl<T> Mutex<T> {
+        pub const fn new(value: T) -> Self {
+            Self(core::cell::RefCell::new(value))
+        }
+        pub fn lock(&self) -> Result<core::cell::RefMut<'_, T>, core::cell::BorrowMutError> {
+            self.0.try_borrow_mut()
+        }
+    }
+
     pub struct OnceLock<T>(OnceCell<T>);
     // Only the generated executable can create these cells. It cannot start threads.
     unsafe impl<T> Sync for OnceLock<T> {}

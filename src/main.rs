@@ -12,6 +12,7 @@ mod packages;
 mod semantics;
 mod stdlib;
 mod syntax;
+mod verification;
 
 fn main() -> std::process::ExitCode {
     cli::run()

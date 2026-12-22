@@ -25,6 +25,33 @@ pub(super) fn rewrite_expression(
     expression(value, symbols, locals, &mut resolve)
 }
 
+pub(crate) fn free_names(function: &ast::Function) -> (Locals, Locals) {
+    let locals = function
+        .parameters
+        .iter()
+        .map(|parameter| parameter.name.clone())
+        .collect();
+    let mut values = Locals::new();
+    let mut calls = Locals::new();
+    block(
+        &mut function.body.clone(),
+        Names::new(),
+        locals,
+        &mut |name, _, _, locals, call| {
+            if !locals.contains(name) {
+                if call {
+                    calls.insert(name.clone());
+                } else {
+                    values.insert(name.clone());
+                }
+            }
+            Ok(())
+        },
+    )
+    .expect("linked function has no unresolved using declaration");
+    (values, calls)
+}
+
 fn resolve(
     name: &mut String,
     position: Position,
@@ -117,6 +144,23 @@ fn block(
 ) -> Result<(), Diagnostic> {
     for statement in &mut *body {
         match &mut statement.kind {
+            S::Nested(function) => {
+                let mut inner = locals.clone();
+                inner.insert(function.name.clone());
+                inner.extend(
+                    function
+                        .parameters
+                        .iter()
+                        .map(|parameter| parameter.name.clone()),
+                );
+                for parameter in &mut function.parameters {
+                    if let Some(default) = &mut parameter.default {
+                        expression(default, &symbols, &Locals::new(), visit)?;
+                    }
+                }
+                block(&mut function.body, symbols.clone(), inner, visit)?;
+                locals.insert(function.name.clone());
+            }
             S::Using(path) => {
                 using(&mut symbols, path)?;
             }

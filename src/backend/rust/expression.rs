@@ -194,6 +194,9 @@ impl Emitter<'_> {
                 format!("({owner}).push_str({suffix})")
             }
             ExpressionKind::Global(name) => {
+                if self.mutable_globals.contains(name) {
+                    return format!("(*{})", self.global_lock(name));
+                }
                 self.fatal = true;
                 format!(
                     "(*g_{name}.get().unwrap_or_else(|| cdt_fatal(\"module value read before initialization\")))"
@@ -216,7 +219,7 @@ impl Emitter<'_> {
                     let prefix = match (value.ty, mode) {
                         _ if spawned => "",
                         (ty, UseMode::Read) if ty.owned() => "&",
-                        (ty, UseMode::Modify) if ty.owned() => "&mut ",
+                        (_, UseMode::Modify) => "&mut ",
                         _ => "",
                     };
                     let mutable = if spawned && value.ty.owned() && mode == UseMode::Modify {

@@ -33,6 +33,11 @@ impl Checker<'_> {
         let result = |value, error| Type::Result(value, Atom::StdError(error));
         let bytes = Type::Array(Atom::Number(Number::U8));
         let (ty, args) = match (operation, args.as_slice()) {
+            (ContractRequires | ContractEnsures, [value]) => (
+                Type::Void,
+                vec![self.expect(value, Type::Bool, guaranteed)?],
+            ),
+
             (Print | Println, [value] | [_, value]) => {
                 if let [selector, _] = args.as_slice() {
                     stream = match &selector.kind {
