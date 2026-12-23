@@ -95,8 +95,8 @@ impl<'a> Engine<'a> {
             }
             return Ok(result);
         }
-        if self.stack.iter().any(|(s, _)| *s == symbol) || self.stack.len() >= 16 {
-            return Err(unsupported(at, "mutual recursion or call depth over 16"));
+        if self.stack.len() >= 16 {
+            return Err(unsupported(at, "call depth over 16"));
         }
         // Specialize summaries to exact scalar arguments. Symbolic results,
         // nondeterministic calls and results under assumptions are never cached.

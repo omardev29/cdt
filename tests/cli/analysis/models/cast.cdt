@@ -1,0 +1,8 @@
+func main() -> void:
+	auto n = random(1, 4)
+	try:
+		var v: float = convert(n, float)?
+		var i: int = convert(v, int)?
+		println(12 / i)
+	catch error: ConversionError:
+		println("invalid")

@@ -60,6 +60,7 @@ impl Linear {
 pub struct Term {
     pub code: String,
     pub width: u32,
+    pub exact_integer: Option<String>,
     pub lo: i128,
     pub hi: i128,
     pub linear: Option<Linear>,
@@ -80,6 +81,7 @@ impl Term {
         Self {
             code,
             width: 0,
+            exact_integer: None,
             lo,
             hi,
             linear: None,

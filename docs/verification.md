@@ -377,9 +377,10 @@ Manual files and harness filters conflict with this mode.
 
 The initial subset has `int` and `bool` inputs and results, scalar bindings,
 literals, unary signs and `not`, addition, subtraction, multiplication,
+division, remainder, scalar assignments, basic while and range loops,
 comparisons, `and`, `or`, conditional expressions and final `if` statements
 with explicit returns in every arm including `else`. Unsupported operations
-such as loops, nested calls or aggregate parameters
+such as nested calls or aggregate parameters
 produce a diagnostic before verification.
 
 This is per-function translation validation under the generated assumptions.

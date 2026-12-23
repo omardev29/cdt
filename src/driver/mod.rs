@@ -41,16 +41,16 @@ pub fn compile(options: &Options) -> Result<(), String> {
         return Err("a library has no executable output; run cdt without -o to validate it".into());
     }
     use crate::verification::{self, Lean};
-    let domains = options
-        .verification
-        .as_ref()
-        .filter(|request| request.file.is_none())
-        .map_or_else(Vec::new, |_| {
-            crate::verification::contracts::domains(
-                &loaded.program.functions,
-                loaded.sources.maps(),
-            )
-        });
+    let domains = if options.check_level == 3
+        || options
+            .verification
+            .as_ref()
+            .is_some_and(|request| request.file.is_none())
+    {
+        verification::contracts::domains(&loaded.program.functions, loaded.sources.maps())
+    } else {
+        vec![]
+    };
     let names =
         if options.check_level > 1 || options.verification.is_some() || options.lean.is_some() {
             loaded
@@ -150,9 +150,19 @@ pub fn compile(options: &Options) -> Result<(), String> {
         if loaded.foreign.native.is_some() || loaded.foreign.project.is_some() {
             return Err("translation replay excludes foreign dependencies".into());
         }
-        Some(verification::translation::plan(
-            &program, &names, &contracts,
-        ))
+        let mut plan = verification::translation::plan(&program, &names, &contracts);
+        if options.check_level == 3 {
+            let automatic = verification::automatic::generate(
+                &program,
+                &contracts,
+                &Default::default(),
+                &names,
+            )?;
+            plan.proofs.push_str(&automatic.source);
+            plan.harnesses.extend(automatic.harnesses);
+            plan.text_inputs = automatic.text_inputs;
+        }
+        Some(plan)
     } else {
         None
     };
@@ -185,7 +195,7 @@ pub fn compile(options: &Options) -> Result<(), String> {
         ));
     }
     if let Some(plan) = validation {
-        translation::validate(options, &loaded.foreign, &rust, plan, || {
+        translation::validate(options, &loaded.foreign, &rust, plan, &domains, || {
             proof_rust(&program)
         })?;
     }

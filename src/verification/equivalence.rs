@@ -18,7 +18,7 @@ pub fn compare(function: &Function, call: &str, out: &mut String) -> Result<(), 
         return Err(LIMIT.into());
     }
     for (i, (symbol, _)) in function.parameters.iter().enumerate() {
-        writeln!(out, "let model_{symbol} = arg_{i};").unwrap();
+        writeln!(out, "let mut model_{symbol} = arg_{i};").unwrap();
     }
     let expected = block(&function.body).ok_or(LIMIT)?;
     writeln!(out,"let expected = {{ {expected} }};
@@ -30,24 +30,10 @@ pub fn compare(function: &Function, call: &str, out: &mut String) -> Result<(), 
 
 pub(super) fn block(body: &[Statement]) -> Option<String> {
     let mut code = String::new();
+    code.push_str("let mut model_fuel = 4096u32;\n");
     let (last, prefix) = body.split_last()?;
-    for statement in prefix {
-        match &statement.kind {
-            S::Bind { symbol, value, .. } if scalar(value.ty) => {
-                writeln!(code, "let mut model_{symbol} = {};", expression(value)?).unwrap();
-            }
-            S::Assign { symbol, value } if scalar(value.ty) => {
-                writeln!(code, "model_{symbol} = {};", expression(value)?).unwrap();
-            }
-            // Domain assumptions and actual checks are in the harness and
-            // instrumented function. They are not reference computations.
-            S::Discard(Expression {
-                kind: E::Native(Native::ContractRequires | Native::ContractEnsures, ..),
-                ..
-            }) => {}
-            _ => return None,
-        }
-    }
+    statements(prefix, &mut code)?;
+
     match &last.kind {
         S::Return(Some(value)) => code.push_str(&expression(value)?),
         S::If { arms, alternative } => {
@@ -67,6 +53,65 @@ pub(super) fn block(body: &[Statement]) -> Option<String> {
     Some(code)
 }
 
+// Bound reference execution before invoking the candidate. A failed
+// reference cannot contribute a successful sample or a Kani proof.
+const STEP: &str =
+    "assert!(model_fuel>0, \"IR reference iteration bound exceeded\"); model_fuel-=1;\n";
+fn statements(prefix: &[Statement], code: &mut String) -> Option<()> {
+    for statement in prefix {
+        match &statement.kind {
+            S::Bind { symbol, value, .. } if scalar(value.ty) => {
+                writeln!(code, "let mut model_{symbol} = {};", expression(value)?).unwrap();
+            }
+            S::Assign { symbol, value } if scalar(value.ty) => {
+                writeln!(code, "model_{symbol} = {};", expression(value)?).unwrap();
+            }
+            S::While { condition, body } => {
+                writeln!(code, "while {} {{", expression(condition)?).unwrap();
+                code.push_str(STEP);
+                statements(body, code)?;
+                code.push_str("}\n");
+            }
+            S::For {
+                symbol,
+                iterable,
+                end: Some(end),
+                body,
+                pair: None,
+            } if iterable.ty == Type::INT && end.ty == Type::INT => {
+                writeln!(
+                    code,
+                    "for model_{symbol} in ({})..({}) {{",
+                    expression(iterable)?,
+                    expression(end)?
+                )
+                .unwrap();
+                code.push_str(STEP);
+                statements(body, code)?;
+                code.push_str("}\n");
+            }
+            S::If { arms, alternative } => {
+                for (test, arm) in arms {
+                    writeln!(code, "if {} {{", expression(test)?).unwrap();
+                    statements(arm, code)?;
+                    code.push_str("}else ");
+                }
+                code.push('{');
+                statements(alternative, code)?;
+                code.push('}');
+            }
+            // Domain assumptions and actual checks are in the harness and
+            // instrumented function. They are not reference computations.
+            S::Discard(Expression {
+                kind: E::Native(Native::ContractRequires | Native::ContractEnsures, ..),
+                ..
+            }) => {}
+            _ => return None,
+        }
+    }
+
+    Some(())
+}
 fn expression(expr: &Expression) -> Option<String> {
     if !scalar(expr.ty) {
         return None;

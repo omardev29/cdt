@@ -10,6 +10,7 @@ pub(super) fn validate(
     foreign: &Catalog,
     rust: &rust::Emission,
     plan: Plan,
+    domains: &[serde_json::Value],
     proof: impl FnOnce() -> rust::Emission,
 ) -> Result<(), String> {
     if !plan.skipped.is_empty() {
@@ -70,35 +71,48 @@ pub(super) fn validate(
         let root = other.path();
         project::write(root, &proof, options.optimization, options.runtime, foreign)
             .map_err(|e| e.to_string())?;
-        let request = kani::Request {
-            file: None,
-            harness: None,
-            unwind: None,
-            ir: None,
-            opt: None,
-        };
-        let expected = plan
-            .proofs
-            .lines()
-            .filter_map(|s| {
-                s.strip_prefix("#[kani::proof] fn ")?
-                    .split_once('(')
-                    .map(|p| p.0.to_owned())
-            })
-            .collect::<Vec<_>>();
-        if expected.len() != plan.checked.len() {
-            return Err("incomplete translation harness set".into());
-        }
+        let request = kani::Request::default();
         kani::harness(root, &request, &plan.proofs)?;
         kani::execute(
             root,
             options,
             &proof.source_map,
-            &[],
-            false,
+            domains,
+            plan.text_inputs,
             &request,
-            &expected,
+            &plan.harnesses,
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{cli::Runtime, syntax, verification::translation};
+    #[test]
+    fn rejects_corrupt_emission_before_publication() {
+        let text = "func id(x: int) -> int:\n\treturn x\nfunc main() -> void:\n\treturn\n";
+        let ast = syntax::parse(text, false, false, 0, &Default::default()).unwrap();
+        let catalog = Catalog::default();
+        let ir = semantics::check(ast, &catalog, false).unwrap();
+        let plan = translation::plan(&ir, &["id".into()], &Default::default());
+        let mut candidate = rust::emit(
+            &ir,
+            false,
+            Runtime::Hosted,
+            [(0, "id.cdt".into(), text)],
+            &catalog,
+            false,
+        );
+        assert!(candidate.source.contains("return Ok(v_x_0);"));
+        candidate.source = candidate
+            .source
+            .replace("return Ok(v_x_0);", "return Ok(0_i64);");
+        let mut options = Options::inspection("id.cdt".into(), false);
+        options.check_level = 2;
+        let err =
+            validate(&options, &catalog, &candidate, plan, &[], || unreachable!()).unwrap_err();
+        assert!(err.contains("translation mismatch in fn_0"), "{err}");
+    }
 }

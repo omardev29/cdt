@@ -92,6 +92,11 @@ impl Engine<'_> {
                 value,
                 checked: false,
                 target,
+            } if self.ultra && target.floating() => return self.convert(p, value, *target, None),
+            E::Convert {
+                value,
+                checked: false,
+                target,
             } if !target.floating() => self.scalar(p, value)?,
             E::Select { condition, yes, no } => {
                 let test = self.scalar(p, condition)?;
@@ -334,6 +339,33 @@ impl Engine<'_> {
                         )?;
                     }
                     return Ok(Val::Unit);
+                }
+                Native::Min | Native::Max | Native::Clamp
+                    if x.ty.number().is_some_and(|n| !n.floating()) =>
+                {
+                    let value = self.scalar(p, &args[0])?;
+                    let lo = self.scalar(p, &args[1])?;
+                    let less = format!("(< {} {})", value.code, lo.code);
+                    match op {
+                        Native::Min => memory::select(&less, &value, &lo),
+                        Native::Max => memory::select(&less, &lo, &value),
+                        _ => {
+                            let hi = self.scalar(p, &args[2])?;
+                            self.require(
+                                p,
+                                at,
+                                format!("(<= {} {})", lo.code, hi.code),
+                                lo.lo > hi.hi,
+                                "invalid clamp bounds",
+                            )?;
+                            let upper = memory::select(
+                                &format!("(> {} {})", value.code, hi.code),
+                                &hi,
+                                &value,
+                            );
+                            memory::select(&less, &lo, &upper)
+                        }
+                    }
                 }
                 Native::Abs | Native::Trunc | Native::Round | Native::Sqrt
                     if self.ultra && x.ty.number().is_some_and(|n| n.floating()) =>

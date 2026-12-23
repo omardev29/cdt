@@ -267,13 +267,17 @@ impl Engine<'_> {
         if let E::Binary(l, op, r) = &test.kind
             && matches!(
                 op,
-                Op::Less | Op::LessEqual | Op::Greater | Op::GreaterEqual
+                Op::Less | Op::LessEqual | Op::Greater | Op::GreaterEqual | Op::NotEqual
             )
+            && l.ty.number().is_some_and(|n| !n.floating())
             && ranking_term(l)
             && ranking_term(r)
         {
             let mut a = self.scalar(p, l)?.code;
             let mut b = self.scalar(p, r)?.code;
+            if *op == Op::NotEqual {
+                return Ok(format!("(abs (- {a} {b}))"));
+            }
             if matches!(op, Op::Greater | Op::GreaterEqual) {
                 std::mem::swap(&mut a, &mut b);
             }
@@ -299,7 +303,7 @@ impl Engine<'_> {
         }
         // Recognize a unit-stride while as a counted loop only when the
         // counter cannot also be written by the reduction.
-        if !self.ultra {
+        {
             if let E::Binary(index, Op::Less, end) = &test.kind
                 && let Some(name) = variable(index)
                 && let Some(hi) = literal(end)
@@ -318,12 +322,55 @@ impl Engine<'_> {
                     || (!modified.contains_key(name)
                         && self.reduction(p, name, &Term::int(lo), &Term::int(hi), work, at)?)
                 {
+                    if self.ultra {
+                        let k = self.fresh_term(Type::Number(ir::Number::U64), at)?;
+                        let mut iteration = p.clone();
+                        let count = (hi - lo).max(0);
+                        iteration.guards.push(format!("(< {} {count})", k.code));
+                        let (min, max) = bounds(index.ty, at)?;
+                        let next = format!("(+ {} {} 1)", num(lo), k.code);
+                        self.goal(
+                            &iteration,
+                            at,
+                            inside(&next, min, max),
+                            "counter overflow",
+                            false,
+                        )?;
+                        self.goal(
+                            &iteration,
+                            at,
+                            format!(
+                                "(< (- {} {next}) (- {} (+ {} {})))",
+                                num(hi),
+                                num(hi),
+                                num(lo),
+                                k.code
+                            ),
+                            "unit-stride ranking",
+                            false,
+                        )?;
+                        self.goal(
+                            p,
+                            at,
+                            format!(
+                                "(and (= (+ {} {count}) {}) (>= {} {}))",
+                                num(lo),
+                                num(lo.max(hi)),
+                                num(lo.max(hi)),
+                                num(hi)
+                            ),
+                            "loop exit value",
+                            false,
+                        )?;
+                    }
                     p.env
                         .insert(name.into(), Val::Scalar(Term::int(lo.max(hi))));
                     return Ok(());
                 }
             }
-            return Err(unsupported(at, "unresolved while loop"));
+            if !self.ultra {
+                return Err(unsupported(at, "unresolved while loop"));
+            }
         }
         let arbitrary = self.havoc(p, body, at)?;
         self.induct(p, arbitrary, body, Some(test), at)

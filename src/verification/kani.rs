@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{backend::rust::SourceMap, cli::Options};
 
+#[derive(Default)]
 pub struct Request {
     pub file: Option<PathBuf>,
     pub harness: Option<String>,

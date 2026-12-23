@@ -48,11 +48,16 @@ Save as `app.cdt` and try the ultra commands above. Run `./app` to see 90.
    It checks reachability and result equality. The JSON report lists the
    requested harnesses. Unavailable Kani, missing harness evidence or an
    inconclusive result fails the build. Kani models fatal paths as panics.
-   Run the separate [contract and caller checks](verification.md) when needed.
+   Level 3 also includes the [automatic contract and caller harnesses](verification.md)
+   generated from the original call graph. Their input bounds still apply.
+   An unsupported automatic harness fails the requested verification.
 
 Eligible functions are synchronous, pure int/bool computations with scalar
-parameters and results, supported bindings, assignments, arithmetic and
-returning branches. Unsupported bodies, including loops, nested calls,
+parameters and results, supported bindings, assignments, arithmetic,
+branches and simple scalar while and unit range loops. Reference execution
+uses a 4,096-iteration budget per returning block, shared by nested loops.
+Exhaustion excludes that sample and fails a symbolic check if reachable.
+Kani also enforces its own unwinding bound. Unsupported bodies, including nested calls,
 aggregate inputs and I/O, are outside this comparison. Skipped functions
 are reported. The application entry, compiler helpers and runtime are not
 comparison targets. A program with no eligible function fails a level 2 or

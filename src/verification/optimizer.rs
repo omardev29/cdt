@@ -143,6 +143,7 @@ impl Baseline {
         Ok(Generated {
             source: self.source,
             text_inputs: false,
+            harnesses: vec![],
         })
     }
 }

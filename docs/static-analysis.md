@@ -260,7 +260,7 @@ separate Kani and Lean checks.
   nondefault hardware rounding environments are outside the model.
 * Dynamic integer powers require a nonnegative exponent. Exponents of 64
   or more are safe only for bases of magnitude at most one. Nonlinear
-  multiplication and polynomial terms in integer ranking expressions
+  multiplication, absolute distances for unequal integers and polynomial terms in integer ranking expressions
   may still exceed the solver budget.
 * The pass supports rectangular local numeric and Boolean matrices with
   symbolic indices and concrete indexing of ragged rows. Integer and Boolean
@@ -274,7 +274,7 @@ separate Kani and Lean checks.
   to its active invocation. This sufficient condition can reject terminating
   programs with more complicated progress measures.
 * Direct typed throws and matching catches are tracked. A binding or return
-  that propagates checked integer addition, multiplication or division
+  that propagates a numeric conversion, checked integer addition, multiplication or division
   splits into success and typed error paths. A callee with multiple unresolved
   exceptional outcomes remains unsupported.
 * The isolated worker model follows owned arguments and join results.

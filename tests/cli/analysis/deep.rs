@@ -292,6 +292,7 @@ fn aggregates_and_control() {
         include_str!("models/throw.cdt"),
         include_str!("models/matrix.cdt"),
         include_str!("models/checked.cdt"),
+        include_str!("models/cast.cdt"),
         include_str!("models/dict.cdt"),
     ] {
         check(src, ULTRA, "");
@@ -363,4 +364,41 @@ fn rejects_incompatible_validation_options() {
         let out = Case::new(&program("println(1)")).cdt(&[flags[0], flags[1], "program.cdt"]);
         assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     }
+}
+
+#[test]
+#[ignore = "requires Z3 4.8.12"]
+fn validates_folded_loop_against_original_ir() {
+    let source = include_str!("../../verification/models/loopopt.cdt");
+    let case = Case::new(source);
+    let out = case.cdt(&[ULTRA, "--check-level=2", "-R", "-O3", "program.cdt"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("sampled IR to Rust translation for accumulate"));
+}
+
+#[test]
+fn no_empty_or_partial_claims() {
+    let case = Case::new(&program("println(1)"));
+    let out = case.cdt(&["--check-level=2", "-R", "program.cdt"]);
+    assert!(!out.status.success() && stderr(&out).contains("no eligible scalar"));
+    assert!(!case.path("program.rust").exists());
+    let case = Case::new(
+        "func show(x: int) -> void:\n\tprintln(x)\nfunc half(x: int) -> int:\n\treturn x / 2\nfunc main() -> void:\n\tshow(half(10))\n",
+    );
+    let out = case.cdt(&["--check-level=2", "-R", "program.cdt"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("outside automatic scalar translation checks: show"));
+}
+
+#[test]
+#[ignore = "requires Z3 4.8.12"]
+fn distance_ranking_checks_all_back_edges() {
+    let source = "func converge(n: int) -> int:\n\tauto i = n\n\twhile i != 0:\n\t\tif i < 0:\n\t\t\ti += 1\n\t\telse:\n\t\t\ti -= 1\n\treturn i\nfunc main() -> void:\n\tprintln(converge(-5))\n";
+    check(source, ULTRA, "");
+    check(&source.replace("i += 1", "i += 0"), ULTRA, "termination");
+    check(
+        "import std.math\nfunc main() -> void:\n\tauto i = math.clamp(random(),1,10)\n\tprintln(100 / i)\n",
+        ULTRA,
+        "",
+    );
 }

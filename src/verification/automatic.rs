@@ -14,6 +14,7 @@ pub const MAX_LEN: usize = 4;
 #[derive(Default)]
 pub struct Generated {
     pub source: String,
+    pub harnesses: Vec<String>,
     pub text_inputs: bool,
 }
 
@@ -66,6 +67,7 @@ pub fn generate(
             break;
         }
     }
+    let mut harnesses = vec![];
     let mut proofs = String::new();
     let mut selected = 0;
     let mut text_inputs = false;
@@ -102,6 +104,7 @@ pub fn generate(
                 "{name} needs a manual --harness-file for async or variadic parameters"
             ));
         }
+        harnesses.push(name.clone());
         writeln!(proofs, "#[kani::proof]\nfn {name}() {{").unwrap();
         if !program.globals.is_empty() {
             proofs.push_str("assert!(super::cdt_verify_globals().is_ok());\n");
@@ -141,9 +144,11 @@ pub fn generate(
         return Err("--verify-ir needs one unambiguous concrete function name".into());
     }
     if request.ir.is_none() && required.contains(entry) {
+        harnesses.push("caller_main".into());
         proofs.push_str("#[kani::proof]\nfn caller_main() { let _ = super::cdt_entry(); }\n");
     }
     Ok(Generated {
+        harnesses,
         source: proofs,
         text_inputs,
     })

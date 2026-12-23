@@ -26,3 +26,17 @@ Each release is a working vertical slice. The positive counts are cumulative min
 The [advanced and strict analysis profiles](docs/static-analysis.md) extend 0.14. The Linux proof job checks accepted programs, rejected obligations and deliberately corrupted abstract facts against pinned Z3.
 
 Windows native support remains a future platform track. The formal verification extension provides results for the harnesses and models it can check. The experimental Lean path has its own scoped acceptance criteria.
+
+## Translation validation track
+
+1. Check source ownership rules and model aggregate values on typed IR. Rust remains responsible for low-level lifetime and alias safety.
+2. Compare candidate transformations with pre-optimization computations. Expand the current scalar, loop and per-function checks.
+3. Extend automatic IR to Rust comparison from pure scalar functions to aggregates and effects.
+4. Keep Kani mandatory for the selected level 3 comparisons and automatic contract harnesses. Track unsupported domains.
+5. Increase standard library proof coverage beyond the initial checked arithmetic implementations.
+6. Extend the Lean core model and connect its theorems to concrete lowering rules.
+7. Keep rustc and LLVM in the trusted base. Use optional compiler consistency checks during code generation.
+8. Check machine instruction invariants where supported. Machine memory safety remains a toolchain assumption.
+9. Inspect ELF layout and permissions after linking and before publication. No certificate format is planned.
+
+See [current coverage and limitations](docs/translation-validation.md).

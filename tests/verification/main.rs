@@ -269,5 +269,13 @@ fn translation_gate_checks_optimized_emission_before_export() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["outcome"], "verified");
     assert_eq!(report["translation_harnesses"][0], "translation_fn_0");
+    assert!(
+        report["translation_harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "caller_main")
+    );
+    assert!(!report["contract_domains"].as_array().unwrap().is_empty());
     assert!(case.path("program.rust/src/main.rs").exists());
 }

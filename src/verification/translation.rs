@@ -10,6 +10,8 @@ use std::{collections::HashMap, fmt::Write};
 #[derive(Default)]
 pub struct Plan {
     pub tests: String,
+    pub harnesses: Vec<String>,
+    pub text_inputs: bool,
     pub proofs: String,
     pub checked: Vec<String>,
     pub skipped: Vec<String>,
@@ -64,7 +66,7 @@ pub fn plan(p: &Program, names: &[String], contracts: &HashMap<usize, Contract>)
                 if *t == Type::Bool { "bool" } else { "i64" }
             )
             .unwrap();
-            writeln!(model, "let model_{s}=arg_{i};").unwrap();
+            writeln!(model, "let mut model_{s}=arg_{i};").unwrap();
         }
         let args = args.join(",");
         if let Some(contract) = contracts.get(&id) {
@@ -94,6 +96,7 @@ pub fn plan(p: &Program, names: &[String], contracts: &HashMap<usize, Contract>)
         .unwrap();
         equivalence::compare(f, &format!("super::{sym}({args})"), &mut proof).unwrap();
         proof.push_str("}\n");
+        plan.harnesses.push(format!("translation_{sym}"));
         plan.tests.push_str(&tests);
         plan.proofs.push_str(&proof);
         plan.checked.push(name.clone());
