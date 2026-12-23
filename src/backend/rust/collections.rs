@@ -56,7 +56,7 @@ impl Emitter<'_> {
             {
                 format!("({lookup}).as_str()")
             }
-            Type::WatchEvent => format!("({lookup}).clone()"),
+            Type::WatchEvent | Type::Array(_) => format!("({lookup}).clone()"),
             Type::VariantView => format!("({lookup}).as_ref()"),
             _ => format!("*({lookup})"),
         }

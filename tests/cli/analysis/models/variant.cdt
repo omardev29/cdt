@@ -1,0 +1,9 @@
+enum Failure:
+	Code(n: int)
+func main() -> void:
+	try:
+		throw Failure.Code(4)
+	catch err: Failure:
+		match err:
+			case Failure.Code(x: int):
+				println(8 / x)

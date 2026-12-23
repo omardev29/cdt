@@ -5,15 +5,82 @@ impl Engine<'_> {
             let at = stmt.position;
             let mut out = vec![];
             for mut p in paths {
-                if p.failed.is_some() || p.returned.is_some() {
+                if p.failed.is_some() || p.returned.is_some() || p.thrown.is_some() {
                     out.push(p);
                     continue;
                 }
                 self.tick(at)?;
                 match &stmt.kind {
                     S::Bind { symbol, value, .. } | S::Assign { symbol, value } => {
-                        let v = self.eval(&mut p, value)?;
+                        let v = if self.ultra {
+                            self.propagated(&mut p, value, &mut out)?
+                        } else {
+                            self.eval(&mut p, value)?
+                        };
                         p.env.insert(symbol.clone(), v);
+                    }
+                    S::PutField(place, value) if self.ultra => {
+                        let value = self.eval(&mut p, value)?;
+                        *objects::place(&mut p.env, place)
+                            .ok_or_else(|| unsupported(at, "unknown field mutation"))? = value;
+                    }
+                    S::Match(subject, arms) if self.ultra => {
+                        let v = self.eval(&mut p, subject)?;
+                        let mut taken = false;
+                        for arm in arms {
+                            if arm.guard.is_some() {
+                                return Err(unsupported(at, "guarded match"));
+                            }
+                            match (&arm.pattern, &v) {
+                                (
+                                    ir::Pattern::Enum(id, n, names),
+                                    Val::Variant(actual, k, fields),
+                                ) => {
+                                    if (id, n) != (actual, k) {
+                                        continue;
+                                    }
+                                    for (name, value) in names.iter().zip(fields) {
+                                        if let Some(name) = name {
+                                            p.env.insert(name.clone(), value.clone());
+                                        }
+                                    }
+                                }
+                                (ir::Pattern::Binding(name), _) => {
+                                    p.env.insert(name.clone(), v.clone());
+                                }
+                                (ir::Pattern::Wildcard, _) => {}
+                                _ => return Err(unsupported(at, "pattern domain")),
+                            }
+                            out.extend(self.block(&arm.body, vec![p])?);
+                            taken = true;
+                            break;
+                        }
+                        if !taken {
+                            return Err(unsupported(at, "no matching arm"));
+                        }
+                        continue;
+                    }
+                    S::Throw(x) if self.ultra => {
+                        let v = self.eval(&mut p, x)?;
+                        if p.thrown.is_none() {
+                            p.thrown = Some((x.ty, v));
+                        }
+                    }
+                    S::Try(body, catches) if self.ultra => {
+                        for mut path in self.block(body, vec![p])? {
+                            if let Some((ty, value)) = path.thrown.take() {
+                                if let Some(catch) =
+                                    catches.iter().find(|c| c.ty.is_none() || c.ty == Some(ty))
+                                {
+                                    path.env.insert(catch.symbol.clone(), value);
+                                    out.extend(self.block(&catch.body, vec![path])?);
+                                    continue;
+                                }
+                                path.thrown = Some((ty, value));
+                            }
+                            out.push(path);
+                        }
+                        continue;
                     }
                     S::Declare { .. } => {}
                     S::AssignIndex {
@@ -31,7 +98,11 @@ impl Engine<'_> {
                     }
                     S::Return(x) => {
                         let val = if let Some(x) = x {
-                            self.eval(&mut p, x)?
+                            if self.ultra {
+                                self.propagated(&mut p, x, &mut out)?
+                            } else {
+                                self.eval(&mut p, x)?
+                            }
                         } else {
                             Val::Unit
                         };
@@ -86,6 +157,28 @@ impl Engine<'_> {
                         } else {
                             return Err(unsupported(at, "collection iteration"));
                         };
+                        if self.ultra
+                            && let (Some(a), Some(b), Some(d)) =
+                                (lo.known(), hi.known(), step.known())
+                            && d != 0
+                            && let Some(n) = V::Range(a, b, d).length()
+                            && n <= 64
+                        {
+                            let mut active = vec![p];
+                            for i in 0..n {
+                                for state in &mut active {
+                                    state
+                                        .env
+                                        .insert(symbol.clone(), Val::Scalar(Term::int(a + i * d)));
+                                }
+                                active = self.block(body, active)?;
+                                if active.len() > 128 {
+                                    return Err(unsupported(at, "finite loop paths"));
+                                }
+                            }
+                            out.extend(active);
+                            continue;
+                        }
                         self.counted(&mut p, symbol, (lo, hi, step), body, at)?;
                     }
                     S::While { condition, body } => self.while_loop(&mut p, condition, body, at)?,

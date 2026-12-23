@@ -1,0 +1,10 @@
+class Point:
+	var x: int = 0
+	func read() -> int:
+		return x
+class Child extends Point:
+	var y: int = 1
+func main() -> void:
+	auto p = Child.new()
+	p.x = 2
+	println(8 / p.read())

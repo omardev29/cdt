@@ -27,10 +27,13 @@ impl<'a> Engine<'a> {
             exact: p.exact,
             ..Default::default()
         };
-        if let Some((caller, old)) = self.stack.last()
-            && *caller == symbol
+        if let Some((_, old)) = self
+            .stack
+            .iter()
+            .rev()
+            .find(|(caller, _)| *caller == symbol)
         {
-            if !self.ultra {
+            if !self.ultra || !f.errors.is_empty() {
                 return Err(unsupported(at, "recursive expansion"));
             }
             // Use one fixed lexicographic order at every recursive site.
@@ -38,6 +41,7 @@ impl<'a> Engine<'a> {
             for (a, b) in old.iter().zip(&args).rev() {
                 if let (Val::Scalar(a), Val::Scalar(b)) = (a, b)
                     && !a.boolean
+                    && a.width == 0
                 {
                     measure = format!(
                         "(or (< {y} {x}) (and (= {y} {x}) {measure}))",
@@ -119,6 +123,10 @@ impl<'a> Engine<'a> {
         if paths.len() == 1 {
             let mut end = paths.pop().unwrap();
             p.exact &= end.exact;
+            if end.thrown.is_some() {
+                p.thrown = end.thrown;
+                return Ok(Val::Unit);
+            }
             if end.failed.is_some() {
                 p.failed = end.failed;
             }
@@ -133,6 +141,9 @@ impl<'a> Engine<'a> {
                 self.summaries.insert(k, result.clone());
             }
             return Ok(result);
+        }
+        if paths.iter().any(|s| s.thrown.is_some()) {
+            return Err(unsupported(at, "a call with multiple exceptional outcomes"));
         }
         if paths.iter().all(|s| s.failed.is_some()) {
             p.failed = paths[0].failed.clone();

@@ -1,0 +1,7 @@
+func fail(n: int) -> void:
+	throw n
+func main() -> void:
+	try:
+		fail(4)
+	catch code: int:
+		println(8 / code)

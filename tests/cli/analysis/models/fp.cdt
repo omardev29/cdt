@@ -1,0 +1,6 @@
+@requires(x >= 0.0 and x <= 10.0)
+@ensures(result >= 0.0)
+func halve(x: float) -> float:
+	return x / 2.0
+func main() -> void:
+	println(halve(4.0))

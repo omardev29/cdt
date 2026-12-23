@@ -82,7 +82,11 @@ fn never_falls_back_to_partial_proofs() {
         .unwrap();
     assert!(stderr(&run).contains("requires Z3"), "{}", stderr(&run));
     assert!(!case.path("program.rust").exists());
-    check(&program("println(0.5)"), "-fanalyze-ultra", "cannot prove");
+    check(
+        &program("println(0.5 ** 0.3)"),
+        "-fanalyze-ultra",
+        "cannot prove",
+    );
 }
 fn execute(flag: &str) {
     let case = Case::new(&program("auto a = [0,1,2]\na[0] = 4\nprintln(8/a[0])"));
@@ -239,4 +243,124 @@ fn validates_relations_memory_and_every_function_domain() {
         ULTRA,
         "",
     );
+}
+
+#[test]
+#[ignore = "requires Z3 4.8.12"]
+fn ieee_and_dynamic_power() {
+    check(include_str!("models/fp.cdt"), ULTRA, "");
+    check(&program("println(0.1 + 0.2)"), ULTRA, "");
+    for (body, ok) in [
+        ("println(0.5 + 0.25)", true),
+        ("println(0.1 + 0.2)", false),
+        ("var x: f32 = 0.5\nprintln(x * x)", true),
+    ] {
+        let case = Case::new(&program(body));
+        let out = case.cdt(&[ULTRA, "--exact-float", "-R", "program.cdt"]);
+        assert_eq!(out.status.success(), ok, "{}", stderr(&out));
+        if !ok {
+            assert!(stderr(&out).contains("precision"));
+        }
+    }
+    for body in [
+        "auto z = -0.0\nprintln(1.0 / z)",
+        "auto z = 0.0\nprintln(z / z)",
+        "auto n = 1e308\nprintln(n * n)",
+    ] {
+        check(&program(body), ULTRA, "non-finite");
+    }
+    let n = Inputs::new("pow_bound").next(3, 20);
+    check(
+        &program(&format!("println(2 ** random(0, {n}))")),
+        ULTRA,
+        "",
+    );
+    check(&program("println(2 ** random(0, 63))"), ULTRA, "overflow");
+}
+
+#[test]
+#[ignore = "requires Z3 4.8.12"]
+fn aggregates_and_control() {
+    for src in [
+        include_str!("models/object.cdt"),
+        include_str!("models/tree.cdt"),
+        include_str!("models/variant.cdt"),
+        include_str!("models/mutual.cdt"),
+        include_str!("models/dyn.cdt"),
+        include_str!("models/thread.cdt"),
+        include_str!("models/async.cdt"),
+        include_str!("models/throw.cdt"),
+        include_str!("models/matrix.cdt"),
+        include_str!("models/checked.cdt"),
+        include_str!("models/dict.cdt"),
+    ] {
+        check(src, ULTRA, "");
+    }
+    check(
+        &include_str!("models/dict.cdt").replace("d[k])", "d[k + 1])"),
+        ULTRA,
+        "missing dictionary",
+    );
+    check(
+        &include_str!("models/throw.cdt").replace("fail(4)", "fail(0)"),
+        ULTRA,
+        "divisor",
+    );
+    check(
+        &include_str!("models/object.cdt").replace("p.x = 2", "p.x = 0"),
+        ULTRA,
+        "divisor",
+    );
+    check(
+        &include_str!("models/mutual.cdt").replace("(n - 1)", "(n)"),
+        ULTRA,
+        "decrease",
+    );
+    check(
+        &include_str!("models/matrix.cdt").replace("a[1][1]", "a[random()][random(2)]"),
+        ULTRA,
+        "bounds",
+    );
+    check(
+        &program(
+            "auto a = [1,2]\nfor i: int in 0..2:\n\tif random():\n\t\ta[i] = 3\n\telse:\n\t\ta[i] = 4\nprintln(10 / a[1])",
+        ),
+        ULTRA,
+        "",
+    );
+}
+
+#[test]
+fn translation_and_post_link() {
+    let n = Inputs::new("row").next(1, 100);
+    let case = Case::new(&format!(
+        "func halve(n: int) -> int:\n\treturn n / 2\nfunc main() -> void:\n\tvar a: Array[Array[int]] = [[1,2],[3,{n}]]\n\tprintln(halve(a[1][1]))\n"
+    ));
+    let out = case.cdt(&[
+        "--check-level=2",
+        "--check-llvm",
+        "--check-binary",
+        "-O2",
+        "-o",
+        "run",
+        "program.cdt",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("sampled IR"));
+    let out = Command::new(case.path("run")).output().unwrap();
+    assert_eq!(out.stdout, format!("{}\n", n / 2).into_bytes());
+}
+#[test]
+fn rejects_incompatible_validation_options() {
+    for flags in [
+        &["--check-level=0", "-R"],
+        &["--check-level=4", "-R"],
+        &["--check-level=2", "--check-level=3"],
+        &["--check-binary", "-R"],
+        &["--check-llvm", "-R"],
+        &["--exact-float", "-R"],
+    ] {
+        let out = Case::new(&program("println(1)")).cdt(&[flags[0], flags[1], "program.cdt"]);
+        assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    }
 }

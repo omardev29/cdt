@@ -71,7 +71,7 @@ pub fn prepare(
                     .iter()
                     .all(|f| scalar(f.ty) && f.getter.is_none() && f.setter.is_none())
         }),
-        _ => scalar(ty),
+        _ => scalar(ty) || ty.number().is_some_and(|n| n.floating()),
     };
     let count = functions.len();
     let mut helpers = Vec::new();
@@ -240,7 +240,7 @@ pub fn pure(
         E::Name(name) if names.contains(name.as_str()) || (allow_result && name == "result") => {
             Ok(())
         }
-        E::Integer(_) | E::Boolean(_) | E::Text(_) => Ok(()),
+        E::Integer(_) | E::Float(_) | E::Boolean(_) | E::Text(_) => Ok(()),
         E::TextView(owner)
         | E::Member(owner, _, None)
         | E::RangeMember(owner, crate::ir::RangeMember::Length) => pure(owner, names, allow_result),
@@ -255,6 +255,8 @@ pub fn pure(
             left,
             Operator::Add
             | Operator::Subtract
+            | Operator::Divide
+            | Operator::Remainder
             | Operator::Multiply
             | Operator::And
             | Operator::Or

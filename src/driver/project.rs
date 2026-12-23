@@ -121,7 +121,13 @@ pub fn run_cargo(
     let mut command = Command::new(cargo);
     command
         .current_dir(&root)
-        .arg(if library { "check" } else { "build" })
+        .arg(if options.check_llvm {
+            "rustc"
+        } else if library {
+            "check"
+        } else {
+            "build"
+        })
         .arg("--frozen")
         .arg("--quiet")
         .arg("--target-dir")
@@ -132,6 +138,16 @@ pub fn run_cargo(
     }
     if let Some(target) = &options.target {
         command.args(["--target", target]);
+    }
+    if options.check_llvm {
+        command.args([
+            "--",
+            "-Cllvm-args=--verify-machineinstrs",
+            "-Cllvm-args=--verify-dom-info",
+            "-Cllvm-args=--verify-loop-info",
+            "-Cllvm-args=--verify-memoryssa",
+            "-Cllvm-args=--verify-regalloc",
+        ]);
     }
     let result = command
         .output()

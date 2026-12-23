@@ -1,0 +1,8 @@
+import std.thread
+func worker(n: int) -> int:
+	return n / 2
+func main() -> void:
+	auto worker1 = thread.spawn(worker, 8)
+	auto worker2 = thread.spawn(worker, 4)
+	println(thread.join(worker2))
+	println(thread.join(worker1))

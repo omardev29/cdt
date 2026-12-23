@@ -207,7 +207,7 @@ known limits, including suitable increasing while loops. This works beyond
 the base step budget. Other concrete ranges can unroll up to 64 iterations.
 Longer unit ranges can use an arbitrary iteration and a finite distance.
 
-Direct recursion uses a fixed lexicographic order over integer parameters
+Direct and mutual recursion use a fixed lexicographic order over integer parameters
 in declaration order. Finite machine types supply a lower bound. Every
 recursive edge must strictly decrease and satisfy the preconditions before
 the inductive postcondition can justify the result. For example:
@@ -226,8 +226,8 @@ func count(n: int) -> int:
 The model covers a subset of typed IR. It includes checked integer operations,
 constant powers through 64, booleans, branches, the memory and control flow
 above, literal output and integer random draws overapproximated by their
-bounds. It rejects foreign dependencies, concurrency, mutual recursion,
-floating-point operations, unmodeled native calls, mutable parameter
+bounds. It rejects foreign dependencies, shared module state,
+unmodeled native calls, mutable parameter
 effects and other unsupported IR. An unmodeled feature can require
 isolating a smaller library for strict verification.
 
@@ -245,3 +245,43 @@ optimizer, emitted Rust, machine code, OS services, successful I/O or entropy,
 allocation, stack capacity or elapsed time. Termination assumes primitives
 return and sufficient resources. See [verification](verification.md) for
 separate Kani and Lean checks.
+
+## Additional ultra models
+
+* Binary32 and binary64 expressions use SMT floating-point sorts with exact
+  literal bit patterns, signed zeros, subnormals, infinities and NaN-aware
+  comparisons. Arithmetic checks finite results. The model supports basic
+  arithmetic, remainder, absolute value, square root, rounding, truncation
+  and small constant nonnegative integer powers. With `--exact-float` it
+  compares arithmetic against real values of the **stored operands** and
+  checks the square of a square root. Decimal literal conversion and explicit
+  rounding are outside that additional check. Fractional powers, arbitrary
+  transcendental library functions, NaN payloads, exception flags and
+  nondefault hardware rounding environments are outside the model.
+* Dynamic integer powers require a nonnegative exponent. Exponents of 64
+  or more are safe only for bases of magnitude at most one. Nonlinear
+  multiplication and polynomial terms in integer ranking expressions
+  may still exceed the solver budget.
+* The pass supports rectangular local numeric and Boolean matrices with
+  symbolic indices and concrete indexing of ragged rows. Integer and Boolean
+  dictionary keys can be symbolic with up to 64 ordered writes. It models
+  stored class fields, direct field updates, nested records, concrete child
+  paths in finite trees and dispatch across known receiver variants.
+  Arbitrarily deep heap shapes and general aliased updates remain outside.
+* Concrete ranges of up to 64 iterations can retain separate paths through
+  branches and collection updates. Large ranges still need summaries or
+  induction. For mutual recursion each repeated callee must decrease relative
+  to its active invocation. This sufficient condition can reject terminating
+  programs with more complicated progress measures.
+* Direct typed throws and matching catches are tracked. A binding or return
+  that propagates checked integer addition, multiplication or division
+  splits into success and typed error paths. A callee with multiple unresolved
+  exceptional outcomes remains unsupported.
+* The isolated worker model follows owned arguments and join results.
+  No global state, transferred thread handles or externally synchronized
+  data are admitted. Independent workers can be analyzed separately for
+  arithmetic safety. The model treats await, run and yield as sequential
+  computation and assumes successful scheduling. It does not check output
+  ordering, fairness, general lock graphs, channel protocols, atomics or
+  weak-memory interleavings. See [translation validation](translation-validation.md)
+  for independent downstream checks.

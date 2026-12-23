@@ -8,6 +8,10 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     -o PATH              Set the executable or exported project path\n\
     -R                   Emit a standalone Rust project\n\
     -verbose-rust        Include source locations with -R\n\
+    --check-level=1|2|3  Standard checks, translation tests, or Kani validation\n\
+    --check-llvm         Run LLVM consistency checks during native codegen\n\
+    --check-binary       Inspect the linked Linux executable before publication\n\
+    --exact-float        Require exact modeled floating arithmetic in ultra\n\
     -fanalyze            Analyze symbolic paths, memory and loop summaries\n\
     -fanalyze-ultra      Require safety and termination proofs with Z3\n\
     -Wall -Wextra        Enable logic warnings and additional checks\n\
@@ -64,6 +68,10 @@ impl Runtime {
 }
 
 pub struct Options {
+    pub check_level: u8,
+    pub check_binary: bool,
+    pub check_llvm: bool,
+    pub exact_float: bool,
     pub analysis: crate::analysis::Level,
     pub warnings: crate::analysis::Warnings,
     pub contracts: bool,
@@ -87,6 +95,10 @@ pub struct Options {
 impl Options {
     pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
         Self {
+            check_level: 1,
+            check_binary: false,
+            check_llvm: false,
+            exact_float: false,
             analysis: Default::default(),
             warnings: Default::default(),
             contracts: false,
@@ -111,6 +123,10 @@ impl Options {
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String> {
     let mut args = args.into_iter();
+    let mut check_level = None;
+    let mut check_binary = false;
+    let mut check_llvm = false;
+    let mut exact_float = false;
     let mut analysis = None;
     let mut warnings = crate::analysis::Warnings::default();
     let mut input = None;
@@ -146,6 +162,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
                     crate::analysis::Level::Ultra
                 });
             }
+            (true, Some(flag)) if flag.starts_with("--check-level=") => {
+                if check_level.is_some() {
+                    return Err("select only one check level".into());
+                }
+                check_level = Some(match flag {
+                    "--check-level=1" => 1,
+                    "--check-level=2" => 2,
+                    "--check-level=3" => 3,
+                    _ => return Err("--check-level expects 1, 2 or 3".into()),
+                });
+            }
+            (true, Some("--check-llvm")) => check_llvm = true,
+            (true, Some("--check-binary")) => check_binary = true,
+            (true, Some("--exact-float")) => exact_float = true,
             (true, Some("--script")) => script = true,
             (true, Some("--release")) => release = true,
             (true, Some("-verbose-rust")) => verbose = true,
@@ -344,7 +374,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         }
         optimization.get_or_insert("3");
     }
+    let check_level = check_level.unwrap_or(1);
+    if check_llvm && (mode == Mode::Emit || verify || lean.is_some()) {
+        return Err("--check-llvm requires a native build".into());
+    }
+    if check_binary && (mode == Mode::Emit || verify || lean.is_some()) {
+        return Err("--check-binary requires an executable build".into());
+    }
+    if check_level > 1 && (verify || lean.is_some() || runtime.minimal()) {
+        return Err("translation checks require a hosted build or Rust export".into());
+    }
     let analysis = analysis.unwrap_or_default();
+    if exact_float && analysis != crate::analysis::Level::Ultra {
+        return Err("--exact-float requires -fanalyze-ultra".into());
+    }
     if analysis == crate::analysis::Level::Ultra {
         contracts = true;
     }
@@ -361,6 +404,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         })
     });
     Ok(Action::Compile(Box::new(Options {
+        check_level,
+        check_binary,
+        check_llvm,
+        exact_float,
         analysis,
         warnings,
         contracts,

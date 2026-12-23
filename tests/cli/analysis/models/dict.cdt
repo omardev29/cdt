@@ -1,0 +1,5 @@
+func main() -> void:
+	auto k = random()
+	var d: Dictionary[int,int] = {k:2}
+	d[k] += 1
+	println(12 / d[k])

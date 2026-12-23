@@ -1,0 +1,10 @@
+abstract class Base:
+	abstract func value() -> int
+class Item extends Base:
+	override func value() -> int:
+		return 2
+func main() -> void:
+	auto a = Item.new()
+	var x: Ref[Dyn[Base]]? = a
+	if x != null:
+		println(x.value())

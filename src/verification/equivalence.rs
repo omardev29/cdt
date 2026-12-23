@@ -28,13 +28,16 @@ pub fn compare(function: &Function, call: &str, out: &mut String) -> Result<(), 
     Ok(())
 }
 
-fn block(body: &[Statement]) -> Option<String> {
+pub(super) fn block(body: &[Statement]) -> Option<String> {
     let mut code = String::new();
     let (last, prefix) = body.split_last()?;
     for statement in prefix {
         match &statement.kind {
             S::Bind { symbol, value, .. } if scalar(value.ty) => {
-                writeln!(code, "let model_{symbol} = {};", expression(value)?).unwrap();
+                writeln!(code, "let mut model_{symbol} = {};", expression(value)?).unwrap();
+            }
+            S::Assign { symbol, value } if scalar(value.ty) => {
+                writeln!(code, "model_{symbol} = {};", expression(value)?).unwrap();
             }
             // Domain assumptions and actual checks are in the harness and
             // instrumented function. They are not reference computations.
@@ -88,6 +91,11 @@ fn expression(expr: &Expression) -> Option<String> {
                 Op::Add => "+",
                 Op::Subtract => "-",
                 Op::Multiply => "*",
+                Op::Divide => "/",
+                Op::Remainder => "%",
+                Op::BitAnd => "&",
+                Op::BitOr => "|",
+                Op::BitXor => "^",
                 Op::And => "&&",
                 Op::Or => "||",
                 Op::Equal => "==",

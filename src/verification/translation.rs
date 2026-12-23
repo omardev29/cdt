@@ -1,0 +1,102 @@
+//! Keep a reference from pre-optimization IR. Compare directly with the
+//! candidate after cdt optimization and Rust emission.
+use super::{
+    contracts::{Contract, scalar},
+    equivalence,
+};
+use crate::ir::{Program, Type, UseMode};
+use std::{collections::HashMap, fmt::Write};
+
+#[derive(Default)]
+pub struct Plan {
+    pub tests: String,
+    pub proofs: String,
+    pub checked: Vec<String>,
+    pub skipped: Vec<String>,
+}
+pub fn plan(p: &Program, names: &[String], contracts: &HashMap<usize, Contract>) -> Plan {
+    let mut plan = Plan::default();
+    for f in &p.functions {
+        let Some(id) = f
+            .symbol
+            .strip_prefix("fn_")
+            .and_then(|n| n.parse::<usize>().ok())
+        else {
+            plan.skipped.push(f.symbol.clone());
+            continue;
+        };
+        let Some(name) = names.get(id) else { continue }; // generated predicate helper
+        let sym = &f.symbol;
+        let mut model = String::new();
+        if f.asynchronous
+            || f.variadic
+            || f.captures != 0
+            || f.modes.contains(&UseMode::Modify)
+            || !scalar(f.result)
+            || f.parameters.iter().any(|(_, t)| !scalar(*t))
+            || !f.errors.is_empty()
+            || !p.globals.is_empty()
+        {
+            plan.skipped.push(name.clone());
+            continue;
+        }
+        let Some(expr) = equivalence::block(&f.body) else {
+            plan.skipped.push(name.clone());
+            continue;
+        };
+        let mut args = vec![];
+        let mut tests = format!(
+            "#[test] fn sample_{sym}() {{ let mut checked=0; for sample in 0..{}usize {{\n",
+            if f.parameters.is_empty() { 1 } else { 128 }
+        );
+        let mut proof = format!("#[kani::proof] fn translation_{sym}() {{\n");
+        for (i, (s, t)) in f.parameters.iter().enumerate() {
+            args.push(format!("arg_{i}"));
+            let choices = if *t == Type::Bool {
+                "[false,true]"
+            } else {
+                "[0i64,1,-1,2,-2,3,7,10,16,42,99,100,255,256,1000,10000,i64::MIN,i64::MAX]"
+            };
+            writeln!(tests,"let values={choices}; let arg_{i}=values[(if sample < values.len() {{sample}} else {{sample.wrapping_mul({}usize).wrapping_add({i})}})%values.len()];",2*i+1).unwrap();
+            writeln!(
+                proof,
+                "let arg_{i}:{}=kani::any();",
+                if *t == Type::Bool { "bool" } else { "i64" }
+            )
+            .unwrap();
+            writeln!(model, "let model_{s}=arg_{i};").unwrap();
+        }
+        let args = args.join(",");
+        if let Some(contract) = contracts.get(&id) {
+            for helper in &contract.assumptions {
+                writeln!(
+                    tests,
+                    "if !matches!(super::fn_{helper}({args}),Ok(true)) {{continue;}}"
+                )
+                .unwrap();
+                writeln!(proof,"kani::assume(match super::fn_{helper}({args}) {{Ok(b)=>b,Err(_)=>panic!(\"invalid domain\")}});").unwrap();
+            }
+        }
+        writeln!(
+            tests,
+            "{model}
+            let Ok(expected)=std::panic::catch_unwind(||{{ {expr} }}) else {{continue;}};
+            let Ok(actual)=super::{sym}({args}) else {{panic!(\"unexpected translation error\")}};
+            assert_eq!(expected,actual,\"translation mismatch in {sym}\");
+            checked+=1;
+        }} assert!(checked>0,\"no valid sample in {sym}\"); }}"
+        )
+        .unwrap();
+        writeln!(
+            proof,
+            "kani::cover!(true,\"translation input domain reachable\");"
+        )
+        .unwrap();
+        equivalence::compare(f, &format!("super::{sym}({args})"), &mut proof).unwrap();
+        proof.push_str("}\n");
+        plan.tests.push_str(&tests);
+        plan.proofs.push_str(&proof);
+        plan.checked.push(name.clone());
+    }
+    plan
+}

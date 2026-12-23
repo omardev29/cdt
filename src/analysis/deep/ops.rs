@@ -18,7 +18,13 @@ impl Engine<'_> {
             self.fresh += 1;
             self.solver.declarations.push_str(&format!(
                 "(define-fun {alias} () {} {})\n",
-                if t.boolean { "Bool" } else { "Int" },
+                if t.width != 0 {
+                    float::sort(t.width)
+                } else if t.boolean {
+                    "Bool"
+                } else {
+                    "Int"
+                },
                 t.code
             ));
             t.code = alias;
@@ -26,7 +32,7 @@ impl Engine<'_> {
         if self.solver.declarations.len() > 4_000_000 {
             return Err(unsupported(at, "symbolic term budget"));
         }
-        if !self.ultra {
+        if !self.ultra || t.width != 0 {
             return Ok(());
         }
         let cond = if t.boolean {
@@ -120,6 +126,49 @@ impl Engine<'_> {
             return Ok(Term::bool(code, known));
         }
         let r = self.scalar(p, b)?;
+        if l.width != 0 || r.width != 0 {
+            // Exact binary reciprocals avoid building an SMT division circuit.
+            // There is still just one IEEE rounding operation, including for
+            // subnormal results. Do not apply to decimal reciprocals.
+            if op == Divide
+                && let E::Literal(Literal::Float(d)) = b.kind
+            {
+                let d = if l.width == 32 {
+                    f64::from(d as f32)
+                } else {
+                    d
+                };
+                let inv = 1.0 / d;
+                if d.is_normal()
+                    && d.to_bits() & ((1u64 << 52) - 1) == 0
+                    && inv.is_normal()
+                    && (l.width == 64 || f64::from(inv as f32) == inv)
+                {
+                    return self.fp_binary(p, at, &l, Multiply, &Term::float(inv, b.ty));
+                }
+            }
+            if op == Power
+                && l.width != 0
+                && r.width == 0
+                && let Some(mut k) = r.known().filter(|n| (0..=64).contains(n))
+            {
+                let mut factor = l;
+                let mut result = Term::float(1.0, x.ty);
+                while k > 0 {
+                    if k & 1 != 0 {
+                        result = self.fp_binary(p, at, &result, Multiply, &factor)?;
+                        self.validate(p, &mut result, at)?;
+                    }
+                    k >>= 1;
+                    if k > 0 {
+                        factor = self.fp_binary(p, at, &factor, Multiply, &factor)?;
+                        self.validate(p, &mut factor, at)?;
+                    }
+                }
+                return Ok(result);
+            }
+            return self.fp_binary(p, at, &l, op, &r);
+        }
         let (u, v) = (&l.code, &r.code);
         if matches!(
             op,
@@ -170,6 +219,39 @@ impl Engine<'_> {
                 } else {
                     format!("(- {u} (* {v} {q}))")
                 }
+            }
+            Power if self.ultra && r.known().is_none_or(|k| k > 64) => {
+                self.require(
+                    p,
+                    at,
+                    format!("(>= {v} 0)"),
+                    false,
+                    "negative power exponent",
+                )?;
+                // For any integer with magnitude >= 2, exponent >= 64
+                // overflows every supported integer type.
+                self.require(
+                    p,
+                    at,
+                    format!("(or (< {v} 64) (<= (abs {u}) 1))"),
+                    false,
+                    "integer overflow in dynamic power",
+                )?;
+                let mut out =
+                    format!("(ite (>= {v} 64) (ite (= {u} 0) 0 (ite (= (mod {v} 2) 0) 1 {u})) ");
+                for k in 0..64 {
+                    let value = if k == 0 {
+                        "1".into()
+                    } else if k == 1 {
+                        u.clone()
+                    } else {
+                        format!("(* {})", vec![u.as_str(); k].join(" "))
+                    };
+                    out.push_str(&format!("(ite (= {v} {k}) {value} "));
+                }
+                out.push_str("0");
+                out.push_str(&")".repeat(65));
+                out
             }
             Power => {
                 let k = r

@@ -13,6 +13,10 @@ fn rank_operand(x: &Expr) -> bool {
         || literal(x).is_some()
         || matches!(&x.kind,E::RangeMember(base,ir::RangeMember::Length) if variable(base).is_some())
 }
+fn ranking_term(x: &Expr) -> bool {
+    rank_operand(x)
+        || matches!(&x.kind,E::Binary(a,Op::Add|Op::Subtract|Op::Multiply,b) if ranking_term(a)&&ranking_term(b))
+}
 fn literal(x: &Expr) -> Option<i128> {
     crate::semantics::constants::integer(x)
 }
@@ -265,8 +269,8 @@ impl Engine<'_> {
                 op,
                 Op::Less | Op::LessEqual | Op::Greater | Op::GreaterEqual
             )
-            && rank_operand(l)
-            && rank_operand(r)
+            && ranking_term(l)
+            && ranking_term(r)
         {
             let mut a = self.scalar(p, l)?.code;
             let mut b = self.scalar(p, r)?.code;

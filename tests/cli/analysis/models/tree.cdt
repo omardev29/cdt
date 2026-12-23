@@ -1,0 +1,7 @@
+class Node:
+	var value: int = 2
+	var children: Array[Node] = []
+func main() -> void:
+	auto root = Node.new()
+	root.children = [Node.new()]
+	println(12 / root.children[0].value)

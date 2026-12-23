@@ -24,6 +24,25 @@ pub fn run(
     text_inputs: bool,
 ) -> Result<(), String> {
     let request = options.verification.as_ref().unwrap();
+    execute(
+        root,
+        options,
+        source_map,
+        domains,
+        text_inputs,
+        request,
+        &[],
+    )
+}
+pub fn execute(
+    root: &Path,
+    options: &Options,
+    source_map: &SourceMap,
+    domains: &[Value],
+    text_inputs: bool,
+    request: &Request,
+    expected: &[String],
+) -> Result<(), String> {
     // UTF-8 validation grows steeply with the unwinding depth. Preserve
     // Kani unwinding assertions, so an insufficient bound stays inconclusive.
     let unwind = request.unwind.unwrap_or(if text_inputs { 5 } else { 10 });
@@ -100,13 +119,27 @@ pub fn run(
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         if let Some(engine) = engine_report {
-            let (outcome, evidence) = classify(
+            let (mut outcome, evidence) = classify(
                 &engine,
                 request,
                 source_map,
                 &options.input,
                 output.status.success(),
             );
+            if !expected.is_empty() {
+                report["translation_harnesses"] = json!(expected);
+                if outcome == "verified"
+                    && expected.iter().any(|name| {
+                        !evidence.iter().any(|e| {
+                            e["name"]
+                                .as_str()
+                                .is_some_and(|s| s.rsplit("::").next() == Some(name))
+                        })
+                    })
+                {
+                    outcome = "inconclusive";
+                }
+            }
             let scoped: Vec<_> = domains
                 .iter()
                 .filter(|domain| {

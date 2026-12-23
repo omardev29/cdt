@@ -172,7 +172,17 @@ impl Parser {
         ) {
             self.expect(Kind::LeftBracket, "expected '[' after the type constructor")?;
             let item_position = self.peek().position;
-            let first = self.type_name()?.atom().ok_or_else(|| {
+            let element = self.type_name()?;
+            let first = match (name.as_str(), element) {
+                ("Array", Type::Array(crate::ir::Atom::Number(n)))
+                    if n != crate::ir::Number::U8 =>
+                {
+                    Some(crate::ir::Atom::NumericRow(n))
+                }
+                ("Array", Type::Array(crate::ir::Atom::Bool)) => Some(crate::ir::Atom::BoolRow),
+                _ => element.atom(),
+            }
+            .ok_or_else(|| {
                 Diagnostic::new(
                     item_position,
                     "this type constructor currently requires scalar arguments",

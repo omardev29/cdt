@@ -6,11 +6,15 @@ use solver::{Goal, Solver};
 mod calls;
 mod domain;
 mod expr;
+mod float;
 mod flow;
 mod loops;
 mod memory;
+mod objects;
 mod ops;
+mod outcomes;
 mod solver;
+mod table;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Level {
@@ -23,7 +27,14 @@ pub enum Level {
 #[derive(Clone, Debug)]
 enum Val {
     Scalar(Term),
+    Table(Vec<(Term, Term)>),
+    Object(usize, HashMap<String, Val>),
+    Null,
+    Worker(Box<Val>),
     Array(Vec<Term>),
+    Matrix(Vec<Vec<Term>>),
+    Nodes(Vec<Val>),
+    Variant(usize, usize, Vec<Val>),
     Buffer(String, Term, Type),
     Dict(std::collections::BTreeMap<values::Key, Term>),
     Range(Box<(Term, Term, Term)>),
@@ -36,6 +47,7 @@ struct Path {
     guards: Vec<String>,
     facts: Vec<Linear>,
     returned: Option<Val>,
+    thrown: Option<(Type, Val)>,
     failed: Option<(Position, String)>,
     // False when a path contains symbolic nondeterminism, so a replay
     // must not claim that a particular argument tuple suffices.
@@ -71,8 +83,10 @@ fn unsupported(at: Position, what: &str) -> Diagnostic {
     .with_help("isolate the operation or use -fanalyze for partial analysis")
 }
 struct Engine<'a> {
+    classes: &'a [ir::Class],
     functions: HashMap<&'a str, &'a ir::Function>,
     ultra: bool,
+    exact_float: bool,
     solver: Solver,
     fresh: usize,
     samples: Vec<i128>,
@@ -101,6 +115,14 @@ impl<'a> Engine<'a> {
                 .declarations
                 .push_str(&format!("(declare-const {id} Bool)\n"));
             return Ok(Term::bool(id, None));
+        }
+        if self.ultra
+            && let Some(n) = t.number().filter(|n| n.floating())
+        {
+            self.solver
+                .declarations
+                .push_str(&format!("(declare-const {id} {})\n", float::sort(n.bits())));
+            return Ok(Term::fp(id, n.bits()));
         }
         let (lo, hi) = bounds(t, at)?;
         self.solver.declarations.push_str(&format!(
@@ -186,15 +208,15 @@ impl<'a> Engine<'a> {
         self.block(body, vec![p])
     }
     fn accept(&self, f: &ir::Function) -> Checked<()> {
-        if f.asynchronous
+        if f.asynchronous && !self.ultra
             || f.variadic
             || f.captures != 0
-            || !f.errors.is_empty()
+            || (!self.ultra && !f.errors.is_empty())
             || f.modes.contains(&UseMode::Modify)
         {
             return Err(unsupported(
                 f.position,
-                "async, variadic, capturing, throwing or mutable functions",
+                "variadic, capturing or mutable functions",
             ));
         }
         Ok(())
@@ -203,6 +225,7 @@ impl<'a> Engine<'a> {
         f.parameters
             .iter()
             .map(|(_, ty)| match ty {
+                Type::Class(_) | Type::ClassRef(..) if self.ultra => Ok(Val::Null),
                 Type::Array(item) | Type::Slice(item)
                     if item.ty() == Type::Bool
                         || item.ty().number().is_some_and(|n| !n.floating()) =>
@@ -236,11 +259,14 @@ pub fn analyze(
     p: &ir::Program,
     level: Level,
     flags: &Warnings,
+    exact_float: bool,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     let mut report = Report::new(flags);
     let mut engine = Engine {
+        classes: &p.classes,
         functions: p.functions.iter().map(|f| (f.symbol.as_str(), f)).collect(),
         ultra: level == Level::Ultra,
+        exact_float,
         solver: Solver::default(),
         fresh: 0,
         samples: vec![],
@@ -264,9 +290,10 @@ pub fn analyze(
     for f in p.functions.iter().map(Some).chain([None]) {
         engine.samples.clear();
         let body = f.map_or(&p.body, |f| &f.body);
-        let paths = f
-            .map_or(Ok(vec![]), |f| engine.inputs(f))
-            .and_then(|args| engine.root_paths(f, body, args));
+        let paths = match f {
+            Some(f) => engine.roots(f),
+            None => engine.root_paths(None, body, vec![]),
+        };
         match paths {
             Err(e) if engine.ultra => {
                 report.errors.push(e);
@@ -306,8 +333,10 @@ pub fn analyze(
 fn solver_catches_corrupt_abstract_transfer() {
     let at = Position { line: 1, column: 1 };
     let mut engine = Engine {
+        classes: &[],
         functions: HashMap::new(),
         ultra: true,
+        exact_float: false,
         solver: Solver::default(),
         fresh: 0,
         samples: vec![],

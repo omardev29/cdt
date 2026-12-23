@@ -1,6 +1,8 @@
+mod elf;
 mod minimal;
 mod project;
 mod scaffold;
+mod translation;
 pub use scaffold::create;
 pub(crate) mod scratch;
 
@@ -24,6 +26,12 @@ pub fn compile(options: &Options) -> Result<(), String> {
     {
         return Err("-fanalyze-ultra cannot prove foreign dependencies. Isolate foreign calls or use -fanalyze".into());
     }
+    if loaded.library && options.check_llvm {
+        return Err("--check-llvm requires an executable".into());
+    }
+    if loaded.library && options.check_binary {
+        return Err("--check-binary requires an executable build".into());
+    }
     if loaded.library
         && options.mode == Mode::Build
         && options.verification.is_none()
@@ -43,16 +51,17 @@ pub fn compile(options: &Options) -> Result<(), String> {
                 loaded.sources.maps(),
             )
         });
-    let names = if options.verification.is_some() || options.lean.is_some() {
-        loaded
-            .program
-            .functions
-            .iter()
-            .map(|f| f.name.clone())
-            .collect::<Vec<_>>()
-    } else {
-        vec![]
-    };
+    let names =
+        if options.check_level > 1 || options.verification.is_some() || options.lean.is_some() {
+            loaded
+                .program
+                .functions
+                .iter()
+                .map(|f| f.name.clone())
+                .collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
     let info = if options.warnings.active() {
         loaded
             .program
@@ -69,7 +78,12 @@ pub fn compile(options: &Options) -> Result<(), String> {
         .map_err(|error| loaded.sources.render(&[error]))?;
     let (mut errors, mut warnings) = crate::analysis::check(&program, &info, &options.warnings);
     if errors.is_empty() && options.analysis != crate::analysis::Level::Base {
-        let (more, notes) = crate::analysis::analyze(&program, options.analysis, &options.warnings);
+        let (more, notes) = crate::analysis::analyze(
+            &program,
+            options.analysis,
+            &options.warnings,
+            options.exact_float,
+        );
         errors.extend(more);
         warnings.extend(notes);
     }
@@ -132,6 +146,16 @@ pub fn compile(options: &Options) -> Result<(), String> {
             )
         })
         .transpose()?;
+    let validation = if options.check_level > 1 {
+        if loaded.foreign.native.is_some() || loaded.foreign.project.is_some() {
+            return Err("translation replay excludes foreign dependencies".into());
+        }
+        Some(verification::translation::plan(
+            &program, &names, &contracts,
+        ))
+    } else {
+        None
+    };
     crate::optimize::run(&mut program, options.optimization);
     if loaded.foreign.native.is_some() {
         eprintln!(
@@ -159,6 +183,11 @@ pub fn compile(options: &Options) -> Result<(), String> {
             "--runtime={} supports the prelude only and this program requires {module}",
             options.runtime.name()
         ));
+    }
+    if let Some(plan) = validation {
+        translation::validate(options, &loaded.foreign, &rust, plan, || {
+            proof_rust(&program)
+        })?;
     }
     if options.mode == Mode::Emit {
         let path = options
@@ -210,6 +239,9 @@ pub fn compile(options: &Options) -> Result<(), String> {
         );
     }
     project::run_cargo(loaded.library, workspace.path(), options, &rust.source_map)?;
+    if options.check_binary {
+        elf::check(&project::executable(workspace.path(), options))?;
+    }
     if let Some(lock) = loaded.lock {
         lock.write()?;
     }

@@ -59,6 +59,7 @@ impl Linear {
 #[derive(Clone, Debug)]
 pub struct Term {
     pub code: String,
+    pub width: u32,
     pub lo: i128,
     pub hi: i128,
     pub linear: Option<Linear>,
@@ -78,6 +79,7 @@ impl Term {
     pub fn raw(code: String, lo: i128, hi: i128) -> Self {
         Self {
             code,
+            width: 0,
             lo,
             hi,
             linear: None,

@@ -7,6 +7,7 @@ rustup set auto-self-update disable
 cargo install --locked --root "$work/kani" kani-verifier --version 0.68.0
 export PATH="$work/kani/bin:$PATH"
 cargo kani setup
+kani proofs/stdlib.rs
 
 if ! command -v zstd >/dev/null; then
     apt-get update -qq
@@ -20,5 +21,6 @@ curl --fail --location --retry 3 --silent --show-error \
 printf '%s  %s\n' 6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe "$archive" | sha256sum --check
 tar --zstd -xf "$archive" --strip-components=1 -C "$work/lean"
 export CDT_LEAN="$work/lean/bin/lean"
+"$CDT_LEAN" proofs/Core.lean
 cargo test --frozen --release --test verification -- --ignored --test-threads 2
 cargo test --frozen --release --bin cdt -- --ignored verification::

@@ -1,5 +1,7 @@
 # Verification on Linux with cdt 0.14
 
+See also [automatic translation validation](translation-validation.md) for check levels 1 through 3.
+
 A contract states what a caller must supply and what a function promises on
 normal return. Start with the same source for the checks below. Each answers
 a different question.
@@ -114,11 +116,11 @@ additional types. Results may also be `void` for runtime checks and Kani.
   `x < 9223372036854775807` over evaluating `x + 1` to decide if adding
   one would be safe.
 
-Predicates must type-check as Boolean expressions. They admit integer, text and
+Predicates must type-check as Boolean expressions. They admit integer, floating-point, text and
 Boolean literals, parameters, eligible `result`, parentheses, unary
-`+`, `-`, `not`, binary `+`, `-`, `*`, comparisons `== != < <= > >=`
+`+`, `-`, `not`, binary `+`, `-`, `*`, `/`, `%`, comparisons `== != < <= > >=`
 and `and` / `or`. They also allow length, indexing, views and stored fields.
-Calls such as `random()`, state reads outside the parameters, division and
+Calls such as `random()`, state reads outside the parameters and
 arbitrary C∆ expressions are rejected.
 Lean further restricts this list below. The purity rule applies to the
 predicate. Runtime checks and Kani can handle a broader function body.
@@ -377,7 +379,7 @@ The initial subset has `int` and `bool` inputs and results, scalar bindings,
 literals, unary signs and `not`, addition, subtraction, multiplication,
 comparisons, `and`, `or`, conditional expressions and final `if` statements
 with explicit returns in every arm including `else`. Unsupported operations
-such as division, loops, assignments, nested calls or aggregate parameters
+such as loops, nested calls or aggregate parameters
 produce a diagnostic before verification.
 
 This is per-function translation validation under the generated assumptions.

@@ -1,5 +1,6 @@
 pub mod aeneas;
 pub mod optimizer;
+pub mod translation;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Lean {
     Direct,

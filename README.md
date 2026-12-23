@@ -6,6 +6,7 @@
 - [Explore the standard library by module](https://github.com/omardev29/cdelta-std/tree/main/examples)
 - [C∆ 2027 draft standard](docs/standard-2027.md)
 - [Command-line flags and examples](docs/flags.md)
+- [Translation validation, check levels and native checks](docs/translation-validation.md)
 - [Roadmap from cdt 0.1 to 1.0](ROADMAP.md)
 - [Repository rules](AGENT.md)
 - [Independent C∆ standard library](https://github.com/omardev29/cdelta-std)

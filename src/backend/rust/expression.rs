@@ -317,6 +317,17 @@ impl Emitter<'_> {
                 format!("({owner})[({index}) as usize]")
             }
             ExpressionKind::RangeIndex(value, index) => {
+                if let ExpressionKind::RangeIndex(outer, row) = &value.kind
+                    && matches!(value.ty, Type::Array(_))
+                {
+                    self.fatal = true;
+                    let a = self.expression(outer);
+                    let i = self.expression(row);
+                    let j = self.expression(index);
+                    return format!(
+                        "*({a}).get(usize::try_from({i}).unwrap_or(usize::MAX)).unwrap_or_else(|| cdt_fatal(\"array row out of bounds\")).get(usize::try_from({j}).unwrap_or(usize::MAX)).unwrap_or_else(|| cdt_fatal(\"array column out of bounds\"))"
+                    );
+                }
                 if matches!(
                     value.ty,
                     Type::Dictionary(..)

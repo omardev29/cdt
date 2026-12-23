@@ -1,0 +1,8 @@
+import std.math
+func main() -> void:
+	auto a = random()
+	try:
+		auto r = math.checked_div(8, a)?
+		println(r)
+	catch err: MathError:
+		println("zero")

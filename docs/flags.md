@@ -69,10 +69,24 @@ a satisfiable domain. Ultra also checks inductive invariants, decreasing
 measures and selected abstract deductions.
 
 Ultra works on the pre-optimization model. It currently rejects foreign
-dependencies, concurrency, floating point, mutual recursion and other
+dependencies, shared mutable state and other
 unmodeled effects. It trusts the translation and solver. It does not check
 the final machine code, stack capacity, allocation success or OS behavior.
 See [static analysis](static-analysis.md) for proof rules, costs and limits.
+
+### Cost and extra validation
+
+| Flag | Effect |
+| --- | --- |
+| `--check-level=1` | Default. Run the selected source analysis, including mandatory Z3 with ultra. |
+| `--check-level=2` | Also compile and run sampled IR versus Rust comparisons for eligible scalar functions. |
+| `--check-level=3` | Also require Kani 0.68.0 symbolic translation checks before publication. |
+| `--exact-float` | With ultra, require exact results for modeled floating arithmetic and square root. |
+| `--check-llvm` | Request LLVM consistency checks during native application code generation. |
+| `--check-binary` | Inspect ELF layout and execution permissions before publishing the Linux executable. |
+
+See [translation validation](translation-validation.md) for supported functions,
+tool dependencies, sample execution, proof scope and native checks.
 
 ## Rust output
 
@@ -96,7 +110,7 @@ used during export when source directives depend on it.
 
 ## Contracts and verification
 
-Ultra runs Z3. Kani and Lean are separate requests. See the
+Ultra runs Z3. Level 3 additionally invokes Kani. The following explicit verification modes run separately at level 1. See the
 [verification guide](verification.md) for setup, supported functions and
 how to interpret results.
 

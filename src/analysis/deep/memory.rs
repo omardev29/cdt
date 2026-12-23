@@ -2,7 +2,9 @@ use super::*;
 use ir::CollectionOp as C;
 pub(super) fn select(c: &str, a: &Term, b: &Term) -> Term {
     let code = format!("(ite {c} {} {})", a.code, b.code);
-    if a.boolean {
+    if a.width != 0 {
+        Term::fp(code, a.width)
+    } else if a.boolean {
         Term::bool(
             code,
             if a.truth() == b.truth() {
@@ -74,6 +76,19 @@ impl Engine<'_> {
         let E::Load(name) = &owner.kind else {
             return Err(unsupported(at, "aliased array writes"));
         };
+        if let Some(Val::Table(mut rows)) = p.env.get(name).cloned() {
+            if rows.len() >= 64 {
+                return Err(unsupported(at, "symbolic dictionary write budget"));
+            }
+            let key = self.scalar(p, index)?;
+            if let Some(sym) = previous {
+                let old = self.lookup(p, at, &rows, &key)?;
+                p.env.insert(sym.clone(), Val::Scalar(old));
+            }
+            rows.push((key, self.scalar(p, value)?));
+            p.env.insert(name.clone(), Val::Table(rows));
+            return Ok(());
+        }
         if let Some(Val::Dict(mut table)) = p.env.get(name).cloned() {
             let key = self.key(p, index)?;
             if let Some(sym) = previous {

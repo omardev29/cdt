@@ -254,3 +254,20 @@ fn lean_checks_a_real_theorem_and_rejects_an_invalid_contract() {
 
 mod obligations;
 mod validation;
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn translation_gate_checks_optimized_emission_before_export() {
+    let case = Case::new(CONTRACT);
+    let output = case.cdt(&["--contracts", "--check-level=3", "-O3", "-R", "program.cdt"]);
+    assert!(
+        output.status.success(),
+        "{} {}",
+        stderr(&output),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["outcome"], "verified");
+    assert_eq!(report["translation_harnesses"][0], "translation_fn_0");
+    assert!(case.path("program.rust/src/main.rs").exists());
+}

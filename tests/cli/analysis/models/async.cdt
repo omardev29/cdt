@@ -1,0 +1,8 @@
+import std.task
+async func one(n: int) -> int:
+	await task.yield_now()
+	return n / 2
+async func two(n: int) -> int:
+	return await one(n)
+func main() -> void:
+	println(task.run(two(4)))

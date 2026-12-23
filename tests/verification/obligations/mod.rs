@@ -81,7 +81,7 @@ fn invalid_annotations_and_unsupported_equivalence_fail_before_proof() {
         ),
         (
             vec!["--verify-ir", "bad"],
-            "func bad(n: int) -> int:\n\treturn n / 2\nfunc main() -> void:\n\treturn\n",
+            "func bad(n: int) -> int:\n\treturn n ** 2\nfunc main() -> void:\n\treturn\n",
             "--verify-ir requires",
         ),
         (

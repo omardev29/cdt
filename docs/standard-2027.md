@@ -680,6 +680,9 @@ This section specifies the planned cdt interface. The compilation host tested in
 | `-O3` | Favor execution speed with a larger evaluation budget and Rust optimization. |
 | `-Os`, `-Oz` | Favor size using the corresponding Rust optimization modes. |
 | `--release` | Select the release profile and default to `-O3`. An explicit optimization option overrides that default. |
+| `--check-level=1`, `2`, `3` | Select the [translation validation cost](translation-validation.md) independently of the source analysis. |
+| `--exact-float` | Require exact modeled arithmetic under ultra. |
+| `--check-llvm`, `--check-binary` | Optional native compiler and post-link consistency checks. |
 | `-fanalyze` | Analyze paths, memory and loop summaries. Report replayed counterexamples as warnings. |
 | `-fanalyze-ultra` | Enable contracts and require Z3 4.8.12 proofs of modeled safety and termination before emission. Unsupported or unresolved obligations block compilation. |
 | `-Wall`, `-Wextra` | Enable logic warnings and additional risk diagnostics. |
@@ -950,3 +953,12 @@ Platform writes handle interruptions and short writes. Dynamic floating
 power and remainder use a vendored `no_std` math implementation in the
 minimal profiles. A size-focused build that never needs it has no such
 dependency.
+
+### Nested array implementation note
+
+cdt supports explicitly typed two-dimensional dynamic arrays of numeric and
+Boolean values, for example `var grid: Array[Array[int]] = [[1,2], [3,4]]`.
+Indices are checked independently against the outer length and selected
+row length. Direct cell reads avoid copying the row. Materializing an
+owned row by value clones it. General arbitrary nesting and compound
+mutation through an indexed row are outside this initial implementation.
