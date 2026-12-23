@@ -103,7 +103,25 @@ pub fn compile(options: &Options) -> Result<(), String> {
             true,
         )
     };
-    let lean = if options.lean == Some(Lean::Aeneas) {
+    let lean = if options.lean == Some(Lean::Generator) {
+        let schedule = verification::schedules::Schedule::build(&program);
+        let baseline = verification::lean::generator::capture(&program, names.len());
+        crate::optimize::run(&mut program, options.optimization);
+        let candidate = rust::emit(
+            &program,
+            false,
+            options.runtime,
+            loaded.sources.maps(),
+            &loaded.foreign,
+            false,
+        );
+        Some(verification::lean::generator::export(
+            schedule,
+            &baseline,
+            &program,
+            &candidate.source,
+        )?)
+    } else if options.lean == Some(Lean::Aeneas) {
         Some(verification::aeneas::extract(
             &proof_rust(&program),
             &names,
@@ -151,6 +169,13 @@ pub fn compile(options: &Options) -> Result<(), String> {
             return Err("translation replay excludes foreign dependencies".into());
         }
         let mut plan = verification::translation::plan(&program, &names, &contracts);
+        match verification::schedules::Schedule::build(&program) {
+            Ok(schedule) => plan.schedule = Some(schedule),
+            Err(reason) if options.replay_threads || options.require_coverage => {
+                return Err(format!("entry schedule not covered: {reason}"));
+            }
+            Err(reason) => eprintln!("cdt: entry schedule omitted: {reason}"),
+        }
         if options.check_level == 3 {
             let automatic = verification::automatic::generate(
                 &program,
@@ -167,6 +192,9 @@ pub fn compile(options: &Options) -> Result<(), String> {
         None
     };
     crate::optimize::run(&mut program, options.optimization);
+    if let Some(schedule) = validation.as_ref().and_then(|v| v.schedule.as_ref()) {
+        schedule.validate(&program)?;
+    }
     if loaded.foreign.native.is_some() {
         eprintln!(
             "warning: this build uses generated unsafe C ABI wrappers; foreign code must honor its declared contracts"

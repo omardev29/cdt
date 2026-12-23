@@ -245,4 +245,6 @@ cdt --export-lean app.cdt -o Model.lean && lean Model.lean  # Fresh file, expect
 cdt --export-lean=aeneas app.cdt -o RustModel.lean    # Optional Aeneas + Charon extraction
 ```
 
+For [translation and interleaving checks](docs/translation-validation.md), try `cdt --export-lean=generator -O3 tests/verification/models/generator_loop.cdt -o Loop.lean && lean Loop.lean`.
+
 Kani checks all 101 allowed inputs and the call from `main`. Use `@invariant(condition)` above a loop for bounded checks. Direct Lean checks the contract model. Aeneas extracts Rust definitions for separate proofs. [Scope, limits and troubleshooting](docs/verification.md).

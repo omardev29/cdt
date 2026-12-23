@@ -134,6 +134,11 @@ pub fn generate(
         let arguments = arguments(function, &args);
         let call = format!("super::{symbol}({arguments})");
         if request.ir.is_some() {
+            let (eligible, helpers) = super::equivalence::references(program);
+            if !eligible.contains(symbol) {
+                return Err("--verify-ir requires a pure int/bool function with an acyclic modeled call graph".into());
+            }
+            proofs.push_str(&helpers);
             super::equivalence::compare(function, &call, &mut proofs)?;
         } else {
             writeln!(proofs, "let _ = {call};").unwrap();

@@ -79,7 +79,9 @@ See [static analysis](static-analysis.md) for proof rules, costs and limits.
 | Flag | Effect |
 | --- | --- |
 | `--check-level=1` | Default. Run the selected source analysis, including mandatory Z3 with ultra. |
-| `--check-level=2` | Also compile and run sampled IR versus Rust comparisons for eligible scalar functions. |
+| `--check-level=2` | Compare eligible IR and Rust functions on samples and check supported entry schedules before and after optimization. |
+| `--require-coverage` | At levels 2 and 3 reject omitted function roots or an unmodeled entry schedule. |
+| `--replay-threads` | At levels 2 and 3 execute a trusted threaded entry 16 times in a temporary project and check its console traces. |
 | `--check-level=3` | Also require Kani 0.68.0 symbolic translation checks before publication. |
 | `--exact-float` | With ultra, require exact results for modeled floating arithmetic and square root. |
 | `--check-llvm` | Request LLVM consistency checks during native application code generation. |
@@ -124,6 +126,7 @@ how to interpret results.
 | `--harness NAME` | Filter Kani to a named harness. Other callers may then be unchecked. |
 | `--unwind N` | Positive Kani loop unwinding bound. Defaults to 10 or 5 with automatically generated symbolic text. Exhaustion leaves the proof unresolved. |
 | `--export-lean`, `--export-lean=direct` | Generate a Lean model and theorem statements with proof scripts for supported functions. Check the new file with Lean. Default path for `app.cdt` is `app.lean`. |
+| `--export-lean=generator` | Export checked lowering, per-function optimization and isolated worker graph obligations for Lean 4.19. Accepts optimization flags. |
 | `--export-lean=aeneas` | Extract Lean definitions from generated Rust via Charon and Aeneas. Typechecking those definitions alone establishes no contract theorem. |
 
 ```sh

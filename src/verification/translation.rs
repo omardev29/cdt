@@ -1,14 +1,12 @@
 //! Keep a reference from pre-optimization IR. Compare directly with the
 //! candidate after cdt optimization and Rust emission.
-use super::{
-    contracts::{Contract, scalar},
-    equivalence,
-};
-use crate::ir::{Program, Type, UseMode};
+use super::{contracts::Contract, equivalence};
+use crate::ir::{Program, Type};
 use std::{collections::HashMap, fmt::Write};
 
 #[derive(Default)]
 pub struct Plan {
+    pub schedule: Option<super::schedules::Schedule>,
     pub tests: String,
     pub harnesses: Vec<String>,
     pub text_inputs: bool,
@@ -18,6 +16,9 @@ pub struct Plan {
 }
 pub fn plan(p: &Program, names: &[String], contracts: &HashMap<usize, Contract>) -> Plan {
     let mut plan = Plan::default();
+    let (ready, helpers) = equivalence::references(p);
+    plan.tests = helpers.clone();
+    plan.proofs = helpers;
     for f in &p.functions {
         let Some(id) = f
             .symbol
@@ -30,15 +31,7 @@ pub fn plan(p: &Program, names: &[String], contracts: &HashMap<usize, Contract>)
         let Some(name) = names.get(id) else { continue }; // generated predicate helper
         let sym = &f.symbol;
         let mut model = String::new();
-        if f.asynchronous
-            || f.variadic
-            || f.captures != 0
-            || f.modes.contains(&UseMode::Modify)
-            || !scalar(f.result)
-            || f.parameters.iter().any(|(_, t)| !scalar(*t))
-            || !f.errors.is_empty()
-            || !p.globals.is_empty()
-        {
+        if !ready.contains(sym) {
             plan.skipped.push(name.clone());
             continue;
         }
@@ -82,8 +75,16 @@ pub fn plan(p: &Program, names: &[String], contracts: &HashMap<usize, Contract>)
         writeln!(
             tests,
             "{model}
-            let Ok(expected)=std::panic::catch_unwind(||{{ {expr} }}) else {{continue;}};
-            let Ok(actual)=super::{sym}({args}) else {{panic!(\"unexpected translation error\")}};
+            let expected=match std::panic::catch_unwind(||{{ {expr} }}) {{
+                Ok(value)=>value,
+                Err(fault)=>{{
+                    if fault.downcast_ref::<&str>()==Some(&\"IR reference iteration bound exceeded\") {{continue;}}
+                    let candidate=std::panic::catch_unwind(||super::{sym}({args}));
+                    assert!(matches!(candidate,Err(ref err) if err.is::<super::CdtFatal>()),\"missing checked rejection in {sym}\");
+                    continue;
+                }}
+            }};
+            let Ok(Ok(actual))=std::panic::catch_unwind(||super::{sym}({args})) else {{panic!(\"unexpected translation error in {sym}\")}};
             assert_eq!(expected,actual,\"translation mismatch in {sym}\");
             checked+=1;
         }} assert!(checked>0,\"no valid sample in {sym}\"); }}"

@@ -375,13 +375,13 @@ Manual files and harness filters conflict with this mode.
 4. A regression test deliberately replaces the generated return of an
    identity function with zero and requires a real Kani counterexample.
 
-The initial subset has `int` and `bool` inputs and results, scalar bindings,
+The subset has `int` and `bool` inputs, scalar and scalar-payload Result returns, scalar bindings,
 literals, unary signs and `not`, addition, subtraction, multiplication,
 division, remainder, scalar assignments, basic while and range loops,
 comparisons, `and`, `or`, conditional expressions and final `if` statements
 with explicit returns in every arm including `else`. Unsupported operations
-such as nested calls or aggregate parameters
-produce a diagnostic before verification.
+such as recursion or aggregate parameters
+produce a diagnostic before verification. Acyclic scalar calls, early returns, local nonempty scalar arrays, indexed reads and simple indexed updates are supported.
 
 This is per-function translation validation under the generated assumptions.
 A shared frontend error, incorrect precondition translation or incorrect
@@ -434,7 +434,9 @@ cdt --export-lean=direct tests/verification/models/pure.cdt -o Model.lean
 lean Model.lean
 ```
 
-The short spelling `--export-lean` selects this same path. Both exporters
+See [generator proofs and worker schedules](translation-validation.md#lean-translation-instances) for the separate `--export-lean=generator` mode with optimization.
+
+The short spelling `--export-lean` selects the direct path. Direct and Aeneas exports
 enable contract processing and use the hosted unoptimized profile. Give
 each command a fresh output path. cdt typechecks first and refuses to
 overwrite an existing file. Export success only means the model was written.

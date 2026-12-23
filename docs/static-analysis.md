@@ -284,4 +284,4 @@ separate Kani and Lean checks.
   computation and assumes successful scheduling. It does not check output
   ordering, fairness, general lock graphs, channel protocols, atomics or
   weak-memory interleavings. See [translation validation](translation-validation.md)
-  for independent downstream checks.
+  for the independent bounded console-order comparison at levels 2 and 3.

@@ -172,3 +172,137 @@ fn fixed_array_optimizer_proof_uses_the_declared_length() {
     assert_eq!(result["optimizer_validation"]["baseline"], "0");
     assert_eq!(result["optimizer_validation"]["candidate"], "3");
 }
+
+#[test]
+fn translation_matches_nested_calls_array_updates_early_exits_and_recovery() {
+    let n = Inputs::new("recover").next(2, 100);
+    let case = Case::new(&format!(
+        "func half(x: int) -> int:\n\treturn x / 2\nfunc choose(x: int, b: bool) -> int:\n\tauto vals = [half(x), x, {n}]\n\tif b:\n\t\tvals[0] = 4\n\treturn vals[0]\nfunc checked(x: int) -> Result[int, int]:\n\tif x == 0:\n\t\treturn Err({n})\n\treturn Ok(choose(x,true) / x)\nfunc main() -> void:\n\tprintln(choose(100, false))\n"
+    ));
+    let out = case.cdt(&[
+        "-R",
+        "--check-level=2",
+        "--require-coverage",
+        "-O3",
+        "program.cdt",
+    ]);
+    assert!(
+        out.status.success() && stderr(&out).contains("3 selected, 0 omitted"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn replay_worker_orders_with_explicit_and_implicit_joins() {
+    let src = include_str!("models/workers.cdt");
+    for source in [
+        src.to_owned(),
+        src.replace("println(thread.join(worker1))", "println(0)"),
+    ] {
+        let case = Case::new(&source);
+        let out = case.cdt(&[
+            "--check-level=2",
+            "--replay-threads",
+            "-R",
+            "-O3",
+            "program.cdt",
+        ]);
+        assert!(
+            out.status.success()
+                && stderr(&out).contains("16 generated Rust thread traces accepted"),
+            "{}",
+            stderr(&out)
+        );
+        let code =
+            fs::read_to_string(case.path("program.rust/cdelta-std/src/console/mod.rs")).unwrap();
+        assert!(!code.contains("static TRACE"));
+    }
+}
+
+#[test]
+fn coverage_and_replay_fail_closed_on_unmodeled_effects() {
+    for flag in ["--require-coverage", "--replay-threads"] {
+        let case = Case::new("func main() -> void:\n\tprintln(random())\n");
+        assert_eq!(case.cdt(&[flag, "program.cdt"]).status.code(), Some(2));
+        let out = case.cdt(&[flag, "--check-level=3", "-R", "program.cdt"]);
+        assert!(
+            !out.status.success() && stderr(&out).contains("entry schedule not covered"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(!case.path("program.rust").exists());
+    }
+    let case = Case::new(include_str!("models/workers.cdt"));
+    let out = case.cdt(&["--check-level=3", "--require-coverage", "-R", "program.cdt"]);
+    assert!(
+        stderr(&out).contains("incomplete translation coverage: worker"),
+        "{}",
+        stderr(&out)
+    );
+    let out = Case::new("func main() -> void:\n\tprintln(1)\n")
+        .cdt(&["--export-lean=generator", "program.cdt"]);
+    assert!(!out.status.success() && stderr(&out).contains("no eligible generator proof"));
+}
+
+#[test]
+#[ignore = "requires Lean 4.19"]
+fn generator_checks_optimized_instances_and_rejects_mutations() {
+    for (source, old, new) in [
+        (
+            include_str!("models/translation.cdt"),
+            "(.lit (6))",
+            "(.lit (7))",
+        ),
+        (
+            include_str!("models/generator_loop.cdt"),
+            "(.lit (3))",
+            "(.lit (4))",
+        ),
+        (include_str!("models/workers.cdt"), "⟨1,[0],", "⟨1,[],"),
+    ] {
+        let case = Case::new(source);
+        let out = case.cdt(&[
+            "--export-lean=generator",
+            "-O3",
+            "-o",
+            "Gen.lean",
+            "program.cdt",
+        ]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let file = case.path("Gen.lean");
+        let text = fs::read_to_string(&file).unwrap();
+        let boundary = text
+            .rfind(if old.starts_with('⟨') {
+                "def afterEvents"
+            } else {
+                "def optimized0"
+            })
+            .unwrap();
+        let corrupt = format!(
+            "{}{}",
+            &text[..boundary],
+            text[boundary..].replacen(old, new, 1)
+        );
+        assert_ne!(corrupt, text);
+        for (src, ok) in [(text, true), (corrupt, false)] {
+            fs::write(&file, src).unwrap();
+            let out = Command::new(std::env::var_os("CDT_LEAN").unwrap_or_else(|| "lean".into()))
+                .arg(&file)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), ok, "{out:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Kani"]
+fn kani_compares_nested_calls_with_recoverable_errors() {
+    let source = "func half(x: int) -> int:\n\treturn x / 2\nfunc guarded(x: int) -> Result[int, int]:\n\tif x == 0:\n\t\treturn Err(7)\n\treturn Ok(half(x))\nfunc main() -> void:\n\treturn\n";
+    report(
+        &Case::new(source),
+        &["--verify-ir", "guarded", "program.cdt"],
+        "verified",
+    );
+}

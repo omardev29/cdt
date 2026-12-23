@@ -1,0 +1,6 @@
+func calc(a: int, b: int) -> int:
+	return -(a + 3 * 2) - b % 3
+func cond(a: int, b: int) -> bool:
+	return a <= b and not (b == 0)
+func main() -> void:
+	println(calc(1,2))

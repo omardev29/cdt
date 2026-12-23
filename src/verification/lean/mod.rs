@@ -2,6 +2,7 @@
 //! contract and expands pure, acyclic callees on the paths where they run.
 mod expression;
 mod flow;
+pub mod generator;
 
 use super::contracts::{Contract, scalar};
 use crate::{

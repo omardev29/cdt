@@ -10,8 +10,86 @@ use std::fmt::Write;
 
 const LIMIT: &str = "--verify-ir requires a pure int/bool function with scalar bindings and explicit returns on all branches";
 
+// Admit a call only once every transitive callee has an independent
+// interpretation. A cycle or unknown target never reaches this fixed point.
+fn result_type(t: Type) -> Option<String> {
+    match t {
+        Type::INT => Some("i64".into()),
+        Type::Bool => Some("bool".into()),
+        Type::Result(a, b) if scalar(a.ty()) && scalar(b.ty()) => Some(format!(
+            "Result<{},{}>",
+            result_type(a.ty())?,
+            result_type(b.ty())?
+        )),
+        _ => None,
+    }
+}
+pub(super) fn references(p: &crate::ir::Program) -> (std::collections::BTreeSet<String>, String) {
+    let modes = p
+        .functions
+        .iter()
+        .map(|f| (f.symbol.clone(), f.modes.clone()))
+        .collect();
+    let mut pending = Vec::new();
+    for f in &p.functions {
+        if f.asynchronous
+            || f.variadic
+            || f.captures != 0
+            || f.modes.contains(&crate::ir::UseMode::Modify)
+            || result_type(f.result).is_none()
+            || f.parameters.iter().any(|(_, t)| !scalar(*t))
+            || !f.errors.is_empty()
+            || !p.globals.is_empty()
+        {
+            continue;
+        }
+        let Some(body) = block(&f.body) else { continue };
+        let mut calls = vec![];
+        crate::semantics::visit(&f.body, &modes, |e| {
+            if let E::Call { symbol, .. } = &e.kind {
+                calls.push(symbol.clone())
+            }
+        });
+        pending.push((f, body, calls));
+    }
+    let mut ready = std::collections::BTreeSet::new();
+    let mut code = String::new();
+    let ty = |t| if t == Type::Bool { "bool" } else { "i64" };
+    loop {
+        let n = ready.len();
+        pending.retain(|(f, body, calls)| {
+            if !calls.iter().all(|s| ready.contains(s)) {
+                return true;
+            }
+            let args = f
+                .parameters
+                .iter()
+                .map(|(s, t)| format!("mut model_{s}:{}", ty(*t)))
+                .collect::<Vec<_>>()
+                .join(",");
+            writeln!(
+                code,
+                "fn reference_{}({args})->{} {{ {body} }}",
+                f.symbol,
+                result_type(f.result).unwrap()
+            )
+            .unwrap();
+            ready.insert(f.symbol.clone());
+            false
+        });
+        if n == ready.len() {
+            break;
+        }
+    }
+    (ready, code)
+}
+
+fn local(ty: Type) -> bool {
+    result_type(ty).is_some() || matches!(ty,Type::Fixed(t,_)|Type::Array(t) if scalar(t.ty()))
+}
+
 pub fn compare(function: &Function, call: &str, out: &mut String) -> Result<(), String> {
-    if !scalar(function.result)
+    if result_type(function.result).is_none()
         || function.parameters.iter().any(|(_, ty)| !scalar(*ty))
         || !function.errors.is_empty()
     {
@@ -30,7 +108,7 @@ pub fn compare(function: &Function, call: &str, out: &mut String) -> Result<(), 
 
 pub(super) fn block(body: &[Statement]) -> Option<String> {
     let mut code = String::new();
-    code.push_str("let mut model_fuel = 4096u32;\n");
+    code.push_str("'reference: { let mut model_fuel = 4096u32;\n");
     let (last, prefix) = body.split_last()?;
     statements(prefix, &mut code)?;
 
@@ -50,6 +128,7 @@ pub(super) fn block(body: &[Statement]) -> Option<String> {
         }
         _ => return None,
     }
+    code.push('}');
     Some(code)
 }
 
@@ -60,11 +139,29 @@ const STEP: &str =
 fn statements(prefix: &[Statement], code: &mut String) -> Option<()> {
     for statement in prefix {
         match &statement.kind {
-            S::Bind { symbol, value, .. } if scalar(value.ty) => {
+            S::Return(Some(x)) => writeln!(code, "break 'reference {};", expression(x)?).unwrap(),
+            S::Bind { symbol, value, .. } if local(value.ty) => {
                 writeln!(code, "let mut model_{symbol} = {};", expression(value)?).unwrap();
             }
             S::Assign { symbol, value } if scalar(value.ty) => {
                 writeln!(code, "model_{symbol} = {};", expression(value)?).unwrap();
+            }
+            S::AssignIndex {
+                owner,
+                index,
+                value,
+                previous: None,
+            } if local(owner.ty) && index.ty == Type::INT => {
+                let E::Load(name) = &owner.kind else {
+                    return None;
+                };
+                writeln!(
+                    code,
+                    "{{ let index=usize::try_from({}).unwrap(); model_{name}[index]={}; }}",
+                    expression(index)?,
+                    expression(value)?
+                )
+                .unwrap();
             }
             S::While { condition, body } => {
                 writeln!(code, "while {} {{", expression(condition)?).unwrap();
@@ -113,7 +210,7 @@ fn statements(prefix: &[Statement], code: &mut String) -> Option<()> {
     Some(())
 }
 fn expression(expr: &Expression) -> Option<String> {
-    if !scalar(expr.ty) {
+    if !local(expr.ty) {
         return None;
     }
     let narrow = |code: String| format!("i64::try_from({code}).expect(\"IR integer overflow\")");
@@ -121,10 +218,62 @@ fn expression(expr: &Expression) -> Option<String> {
         E::Literal(Literal::Integer(n)) => format!("({n}i64)"),
         E::Literal(Literal::Boolean(b)) => b.to_string(),
         E::Load(name) => format!("model_{name}"),
+        E::Construct(tag, Some(value)) if matches!(expr.ty, Type::Result(..)) => {
+            let ctor = match tag {
+                crate::ir::Tag::Ok => "Ok",
+                crate::ir::Tag::Err => "Err",
+                _ => return None,
+            };
+            format!(
+                "{}::{ctor}({})",
+                result_type(expr.ty)?.replace("Result<", "Result::<"),
+                expression(value)?
+            )
+        }
+        E::Array(xs) | E::Fixed(xs) if !xs.is_empty() => format!(
+            "[{}]",
+            xs.iter()
+                .map(expression)
+                .collect::<Option<Vec<_>>>()?
+                .join(",")
+        ),
+        E::RangeIndex(a, i) | E::ProvenIndex(a, i) if local(a.ty) && i.ty == Type::INT => format!(
+            "({})[usize::try_from({}).unwrap()]",
+            expression(a)?,
+            expression(i)?
+        ),
+        E::Scoped {
+            temporary,
+            argument,
+            body,
+        } => format!(
+            "{{let model_{temporary}={}; {} }}",
+            expression(argument)?,
+            expression(body)?
+        ),
+        E::Call {
+            mode: crate::ir::CallMode::Sync,
+            symbol,
+            evaluated,
+            fixed,
+            variadic: None,
+        } => {
+            let mut out = String::from("{");
+            for (s, x) in evaluated {
+                write!(out, "let model_{s}={};", expression(x)?).unwrap();
+            }
+            let args = fixed
+                .iter()
+                .map(expression)
+                .collect::<Option<Vec<_>>>()?
+                .join(",");
+            format!("{out} reference_{symbol}({args}) }}")
+        }
         E::Unary(op, x) => {
             let x = expression(x)?;
             match op {
                 Op::Not => format!("(!{x})"),
+                Op::Complement => format!("(!{x})"),
                 Op::Subtract => narrow(format!("-i128::from({x})")),
                 Op::Add => x,
                 _ => return None,
@@ -143,8 +292,9 @@ fn expression(expr: &Expression) -> Option<String> {
                 Op::BitXor => "^",
                 Op::And => "&&",
                 Op::Or => "||",
-                Op::Equal => "==",
-                Op::NotEqual => "!=",
+                Op::Equal | Op::Xnor => "==",
+                Op::NotEqual | Op::Xor => "!=",
+                Op::Nor => return Some(format!("(!({a} || {b}))")),
                 Op::Less => "<",
                 Op::LessEqual => "<=",
                 Op::Greater => ">",

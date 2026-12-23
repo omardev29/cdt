@@ -8,6 +8,8 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     -o PATH              Set the executable or exported project path\n\
     -R                   Emit a standalone Rust project\n\
     -verbose-rust        Include source locations with -R\n\
+    --replay-threads     Execute a bounded threaded example in a temporary test build\n\
+    --require-coverage   Reject functions outside translation validation (levels 2/3)\n\
     --check-level=1|2|3  Standard checks, translation tests, or Kani validation\n\
     --check-llvm         Run LLVM consistency checks during native codegen\n\
     --check-binary       Inspect the linked Linux executable before publication\n\
@@ -24,7 +26,7 @@ pub const HELP: &str = "Usage: cdt [options] [file.cdt]\n    cdt create [--lib] 
     --cfg NAME=BOOL      Set a Boolean directive flag\n\
     --deny-unsafe        Reject unsafe code and uninspected foreign artifacts\n\
     --contracts          Enable runtime and verification contracts\n\
-    --export-lean[=direct|aeneas]  Export Lean directly or via Rust\n\
+    --export-lean[=direct|aeneas|generator]  Export Lean directly or via Rust\n\
     --verify=kani        Verify generated Rust and emit a JSON outcome\n\
     --verify-opt NAME    Check cdt optimizations against -O0 with Kani (default -O3)\n\
     --verify-ir NAME     Compare scalar IR and emitted Rust with Kani\n\
@@ -69,6 +71,8 @@ impl Runtime {
 
 pub struct Options {
     pub check_level: u8,
+    pub require_coverage: bool,
+    pub replay_threads: bool,
     pub check_binary: bool,
     pub check_llvm: bool,
     pub exact_float: bool,
@@ -96,6 +100,8 @@ impl Options {
     pub(crate) fn inspection(input: PathBuf, release: bool) -> Self {
         Self {
             check_level: 1,
+            require_coverage: false,
+            replay_threads: false,
             check_binary: false,
             check_llvm: false,
             exact_float: false,
@@ -123,6 +129,8 @@ impl Options {
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String> {
     let mut args = args.into_iter();
+    let mut replay_threads = false;
+    let mut require_coverage = false;
     let mut check_level = None;
     let mut check_binary = false;
     let mut check_llvm = false;
@@ -162,6 +170,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
                     crate::analysis::Level::Ultra
                 });
             }
+            (true, Some("--replay-threads")) if !replay_threads => replay_threads = true,
+            (true, Some("--require-coverage")) if !require_coverage => require_coverage = true,
             (true, Some(flag)) if flag.starts_with("--check-level=") => {
                 if check_level.is_some() {
                     return Err("select only one check level".into());
@@ -194,7 +204,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             (true, Some("--contracts")) => contracts = true,
             (
                 true,
-                Some(flag @ ("--export-lean" | "--export-lean=direct" | "--export-lean=aeneas")),
+                Some(
+                    flag @ ("--export-lean"
+                    | "--export-lean=direct"
+                    | "--export-lean=generator"
+                    | "--export-lean=aeneas"),
+                ),
             ) => {
                 use crate::verification::Lean;
                 if lean.is_some() {
@@ -202,6 +217,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
                 }
                 lean = Some(if flag == "--export-lean=aeneas" {
                     Lean::Aeneas
+                } else if flag == "--export-lean=generator" {
+                    Lean::Generator
                 } else {
                     Lean::Direct
                 });
@@ -346,7 +363,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
             || mode != Mode::Build
             || release
             || runtime.minimal()
-            || optimization.is_some_and(|l| l != "0"))
+            || (lean != Some(crate::verification::Lean::Generator)
+                && optimization.is_some_and(|l| l != "0")))
     {
         return Err("--export-lean generates a Lean file in the hosted profile".into());
     }
@@ -375,6 +393,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         optimization.get_or_insert("3");
     }
     let check_level = check_level.unwrap_or(1);
+    if replay_threads && check_level < 2 {
+        return Err("--replay-threads requires --check-level=2 or 3".into());
+    }
+    if require_coverage && check_level < 2 {
+        return Err("--require-coverage requires --check-level=2 or 3".into());
+    }
     if check_llvm && (mode == Mode::Emit || verify || lean.is_some()) {
         return Err("--check-llvm requires a native build".into());
     }
@@ -404,6 +428,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, String>
         })
     });
     Ok(Action::Compile(Box::new(Options {
+        replay_threads,
+        require_coverage,
         check_level,
         check_binary,
         check_llvm,
